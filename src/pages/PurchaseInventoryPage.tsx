@@ -478,10 +478,9 @@ export function PurchaseInventoryPage({ records, skuItems, onChange, onSaveRecor
     }
   }
 
-  async function exportSelectedInspectionChecklist() {
+  function exportSelectedInspectionChecklist() {
     if (selectedRecords.length === 0 || isMarkingArrived) return;
     exportInspectionChecklist(selectedRecords, 'xlsx', skuItems);
-    if (canEditData) await markSelectedArrived();
   }
 
   function toggleCurrentPageSelection() {
