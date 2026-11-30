@@ -134,12 +134,16 @@ export async function enrichOffersWithHistoricalSales(rows, storeName, apiKey, r
     const [olderMonth, newerMonth] = history.range.months;
     const olderSales = numberValue(values.get(olderMonth));
     const newerSales = numberValue(values.get(newerMonth));
-    const historicalMonthlySales = Math.max(olderSales, newerSales);
+    const salesUnits = row.sales_units;
+    const currentSales = Array.isArray(salesUnits)
+      ? salesUnits.reduce((total, item) => total + numberValue(item && typeof item === 'object' ? item.sales_units : item), 0)
+      : numberValue(salesUnits && typeof salesUnits === 'object' ? salesUnits.sales_units : salesUnits);
+    const historicalMonthlySales = Math.max(olderSales, newerSales, currentSales);
     return {
       ...row,
       __availabilityStatus: availabilityStatus,
       __historicalMonthlySales: historicalMonthlySales,
-      __historicalSalesMessage: `Not Buyable：${olderMonth}销量${olderSales}，${newerMonth}销量${newerSales}，取最高值${historicalMonthlySales}`,
+      __historicalSalesMessage: `Not Buyable：${olderMonth}销量${olderSales}，${newerMonth}销量${newerSales}，本月销量${currentSales}，取最高值${historicalMonthlySales}`,
     };
   });
 }
