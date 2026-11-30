@@ -631,7 +631,7 @@ function App() {
         const ids = new Set(normalized.map((record) => record.id));
         return [...normalized, ...current.filter((record) => !ids.has(record.id))];
       });
-      setStatusMessage(`已生成 ${assignedRecords.length} 条采购任务，请采购人在“我的采购订单”确认后进入在途库存口径。`);
+      setStatusMessage('');
       openPage('my-orders');
     } catch (error) {
       console.error(error);
