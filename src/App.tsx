@@ -621,10 +621,16 @@ function App() {
           note: '',
           records: [],
         }])).values());
-      const nextRecords = [...assignedRecords, ...purchaseRecords];
-      if (poolsToCreate.length > 0) await persistPurchasePools(poolsToCreate);
-      await persistPurchaseRecords(nextRecords);
-      await loadCloudData();
+      if (poolsToCreate.length > 0) {
+        try { await persistPurchasePools(poolsToCreate); }
+        catch (error) { throw new Error('采购池保存失败：' + formatErrorMessage(error)); }
+      }
+      const normalized = normalizePurchaseRecords(assignedRecords).records;
+      await upsertPurchaseRecords(normalized);
+      setPurchaseRecords((current) => {
+        const ids = new Set(normalized.map((record) => record.id));
+        return [...normalized, ...current.filter((record) => !ids.has(record.id))];
+      });
       setStatusMessage(`已生成 ${assignedRecords.length} 条采购任务，请采购人在“我的采购订单”确认后进入在途库存口径。`);
       openPage('my-orders');
     } catch (error) {

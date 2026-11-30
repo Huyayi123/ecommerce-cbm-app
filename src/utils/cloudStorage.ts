@@ -1218,6 +1218,19 @@ export async function replacePurchaseRecords(records: PurchaseRecord[]): Promise
 }
 
 export async function upsertPurchaseRecords(records: PurchaseRecord[]): Promise<Map<string, string>> {
+  const saved = new Map<string, string>();
+  for (let offset = 0; offset < records.length; offset += 50) {
+    try {
+      const batch = await upsertPurchaseRecordBatch(records.slice(offset, offset + 50));
+      for (const [id, sku] of batch) saved.set(id, sku);
+    } catch (error) {
+      throw new Error('采购任务保存失败：已确认 ' + saved.size + '/' + records.length + ' 条。请在当前页面重试，勿刷新或重新生成批次。' + formatErrorMessage(error));
+    }
+  }
+  return saved;
+}
+
+async function upsertPurchaseRecordBatch(records: PurchaseRecord[]): Promise<Map<string, string>> {
   if (records.length === 0) return new Map();
   const expectedIds = new Set(records.map((record) => record.id));
   const { data, error } = await writePurchaseRecords(records);

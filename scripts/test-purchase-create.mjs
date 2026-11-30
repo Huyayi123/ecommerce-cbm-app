@@ -1,0 +1,15 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+const source=fs.readFileSync('src/utils/cloudStorage.ts','utf8');
+const block=source.slice(source.indexOf('export async function upsertPurchaseRecords('),source.indexOf('async function upsertPurchaseRecordBatch'));
+const js=ts.transpileModule(block,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText.replace('export ','');
+const factory=new Function('upsertPurchaseRecordBatch','formatErrorMessage',js+'; return upsertPurchaseRecords;');
+const records=Array.from({length:121},(_,i)=>({id:String(i)}));let calls=[],fail=true;const db=new Map();
+const save=factory(async batch=>{calls.push(batch.length);if(calls.length===2&&fail)throw Error('57014');for(const r of batch)db.set(r.id,'sku');return new Map(batch.map(r=>[r.id,'sku']));},e=>e.message);
+await assert.rejects(save(records),/50\/121.*57014/);assert.equal(db.size,50);
+fail=false;calls=[];assert.equal((await save(records)).size,121);assert.deepEqual(calls,[50,50,21]);assert.equal(db.size,121);
+calls=[];await save([]);assert.deepEqual(calls,[]);
+const app=fs.readFileSync('src/App.tsx','utf8');const append=app.slice(app.indexOf('  async function appendPurchaseRecords('),app.indexOf('  function normalizeBuyerName'));
+assert.ok(append.includes('await upsertPurchaseRecords(normalized)'));assert.ok(!append.includes('persistPurchaseRecords('));assert.ok(!append.includes('loadCloudData()'));
+console.log('PASS: batch size, partial failure, retry deduplication, empty input, new-record scope');

@@ -97,6 +97,7 @@ export function ContainerCalculatorPage({
   const [createMessage, setCreateMessage] = useState('');
   const [isCreatingTasks, setIsCreatingTasks] = useState(false);
   const isCreatingTasksRef = useRef(false);
+  const pendingTasksRef = useRef<{ fingerprint: string; records: PurchaseRecord[] } | null>(null);
   const [workingRows, setWorkingRows] = useState<PurchaseRow[]>(purchaseRows);
   const calculationRows = useMemo(() => calculateRows(workingRows, skuItems), [workingRows, skuItems]);
   const summary = useMemo(() => summarize(calculationRows), [calculationRows]);
@@ -226,7 +227,12 @@ export function ContainerCalculatorPage({
 
   async function createPurchaseTasks() {
     if (!canEditData || isCreatingTasksRef.current) return;
-    const records = toPurchaseRecords(calculationRows);
+    const fingerprint = JSON.stringify(calculationRows);
+    if (pendingTasksRef.current && pendingTasksRef.current.fingerprint !== fingerprint) {
+      setCreateMessage('上次批次可能已部分保存，请先恢复原采购单并重试，或刷新核对已保存任务后再生成新批次。');
+      return;
+    }
+    const records = pendingTasksRef.current?.records ?? toPurchaseRecords(calculationRows);
     if (records.length === 0) {
       setCreateMessage('没有可生成的采购任务，请确认采购数量、SKU 匹配和异常提示。');
       return;
@@ -240,7 +246,9 @@ export function ContainerCalculatorPage({
       isCreatingTasksRef.current = true;
       setIsCreatingTasks(true);
       setCreateMessage(`正在生成 ${records.length} 条采购任务...`);
+      pendingTasksRef.current = { fingerprint, records };
       await onRecordsCreate(records);
+      pendingTasksRef.current = null;
       setCreateMessage(`已生成 ${records.length} 条采购任务。`);
     } catch (error) {
       console.error(error);
