@@ -1320,6 +1320,17 @@ button.danger,
   background: #f8fbfc;
 }
 
+.purchase-pool-table-wrap {
+  max-height: 620px;
+}
+
+.purchase-pool-table-wrap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: #eaf2f6;
+}
+
 .purchase-pool-table-wrap .pool-pin {
   position: sticky;
   z-index: 5;
