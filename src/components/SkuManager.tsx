@@ -1,4 +1,3 @@
-import { ClearanceImport } from './ClearanceImport';
 import { isClearance, clearanceNotes } from '../utils/clearance';
 import { Fragment, type ChangeEvent } from 'react';
 import { useEffect, useMemo, useState } from 'react';
@@ -422,8 +421,6 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
           <button type="button" onClick={() => exportSkuItems(items, 'csv')} disabled={items.length === 0}>导出资料库 CSV</button>
         </div>
       </div>
-
-      {canEditData && onSaveItem && <ClearanceImport items={items} save={onSaveItem} />}
       {importMessage && <div className="inline-notice">{importMessage}</div>}
 
       {importPreview && (
