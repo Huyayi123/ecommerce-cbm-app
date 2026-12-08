@@ -1,0 +1,14 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+const js=ts.transpileModule(fs.readFileSync('src/utils/clearance.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {clearanceNotes,isClearanceProduct}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const notes=clearanceNotes('保留原备注',true);
+assert.equal(clearanceNotes(notes,true),notes);
+assert.equal(clearanceNotes(notes,false),'保留原备注');
+const items=[{shopName:'Bestby',sku:'9902316902430',notes}];
+assert.equal(isClearanceProduct(items,'Bestby','9902316902430'),true);
+assert.equal(isClearanceProduct(items,'Arfast','9902316902430'),false);
+assert.equal(isClearanceProduct(items,undefined,'9902316902430'),false);
+assert.equal(isClearanceProduct([{...items[0],notes:clearanceNotes(notes,false)}],'Bestby','9902316902430'),false);
+console.log('PASS: shop isolation, restore replenishment, preserve notes, idempotent marking');

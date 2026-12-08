@@ -1,3 +1,5 @@
+import { ClearanceImport } from './ClearanceImport';
+import { isClearance, clearanceNotes } from '../utils/clearance';
 import { Fragment, type ChangeEvent } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import type { SkuImportPreview, SkuItem } from '../types';
@@ -198,7 +200,7 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
     const shopMatchedItems = shopFilter ? items.filter((item) => canonicalShopName(item.shopName) === shopFilter) : items;
     if (!keyword) return shopMatchedItems;
     return shopMatchedItems.filter((item) =>
-      [item.internalCode, item.manufacturerName, item.sku, item.tsin, item.productName, item.englishName, item.storageLocation, item.purchaseUrl, item.shopName, item.buyerName, item.isSeasonal ? '季节性产品' : '']
+      [item.internalCode, item.manufacturerName, item.sku, item.tsin, item.productName, item.englishName, item.storageLocation, item.purchaseUrl, item.shopName, item.buyerName, item.isSeasonal ? '季节性产品' : '', isClearance(item) ? '清仓不补货' : '']
         .some((value) => value.toLowerCase().includes(keyword)),
     );
   }, [items, searchText, shopFilter]);
@@ -421,6 +423,7 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
         </div>
       </div>
 
+      {canEditData && onSaveItem && <ClearanceImport items={items} save={onSaveItem} />}
       {importMessage && <div className="inline-notice">{importMessage}</div>}
 
       {importPreview && (
@@ -477,6 +480,7 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
         <label>店铺<input value={draft.shopName} onChange={(event) => updateField('shopName', event.target.value)} /></label>
         <label>采购人<input value={draft.buyerName} onChange={(event) => updateField('buyerName', event.target.value)} /></label>
         <label className="checkbox-field"><input type="checkbox" checked={draft.isSeasonal} onChange={(event) => updateField('isSeasonal', event.target.checked)} />季节性产品</label>
+        <label className="checkbox-field"><input type="checkbox" checked={isClearance(draft)} onChange={event => updateField('notes', clearanceNotes(draft.notes, event.target.checked))} />清仓不补货</label>
         <label>长cm<input type="number" min="0" value={draft.cartonLengthCm} onChange={(event) => updateField('cartonLengthCm', Number(event.target.value))} /></label>
         <label>宽cm<input type="number" min="0" value={draft.cartonWidthCm} onChange={(event) => updateField('cartonWidthCm', Number(event.target.value))} /></label>
         <label>高cm<input type="number" min="0" value={draft.cartonHeightCm} onChange={(event) => updateField('cartonHeightCm', Number(event.target.value))} /></label>
@@ -575,7 +579,7 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
                   {visibleColumns.has('totalQuantity') && <td>{item.totalQuantity || '-'}</td>}
                   {visibleColumns.has('shopName') && <td>{item.shopName}</td>}
                   {visibleColumns.has('buyerName') && <td>{item.buyerName}</td>}
-                  {visibleColumns.has('isSeasonal') && <td>{item.isSeasonal ? '是' : '-'}</td>}
+                  {visibleColumns.has('isSeasonal') && <td>{item.isSeasonal ? '是' : '-'}{isClearance(item) && <strong> · 清仓不补货</strong>}</td>}
                   {visibleColumns.has('cartonLengthCm') && <td>{item.cartonLengthCm || '-'}</td>}
                   {visibleColumns.has('cartonWidthCm') && <td>{item.cartonWidthCm || '-'}</td>}
                   {visibleColumns.has('cartonHeightCm') && <td>{item.cartonHeightCm || '-'}</td>}
@@ -601,7 +605,7 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
                         <span>长宽高：{item.cartonLengthCm} x {item.cartonWidthCm} x {item.cartonHeightCm}</span>
                         <span>每箱数量：{item.unitsPerCarton}</span>
                         <span>长宽高CBM：{item.cartonCbm.toFixed(8)}</span>
-                        <span>季节性产品：{item.isSeasonal ? '是' : '否'}</span>
+                        <span>订货状态：{isClearance(item) ? '清仓不补货' : '正常补货'}</span><span>季节性产品：{item.isSeasonal ? '是' : '否'}</span>
                         <span>更新时间：{item.updatedAt ? new Date(item.updatedAt).toLocaleString() : '-'}</span>
                       </div>
                     </td>

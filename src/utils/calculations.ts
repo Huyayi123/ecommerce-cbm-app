@@ -1,3 +1,4 @@
+import { isClearanceProduct } from './clearance';
 import type { CalculationRow, ContainerSummary, PurchaseRow, SkuItem } from '../types';
 import { round } from './number';
 
@@ -96,6 +97,7 @@ export function calculateRows(purchases: PurchaseRow[], skuItems: SkuItem[]): Ca
       : skuItems;
     const skuItem = findMatchingSkuItem(purchase, scopedSkuItems) ?? findMatchingSkuItem(purchase, skuItems);
 
+    if (isClearanceProduct(skuItems, purchase.shopName ?? String(purchase.raw.shopName ?? ''), purchase.sku)) messages.push('清仓不补货：不生成采购任务');
     const quantityValid =
       purchase.purchaseQuantity === null ||
       !Number.isFinite(purchase.purchaseQuantity) ||

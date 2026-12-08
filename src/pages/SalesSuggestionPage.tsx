@@ -1,3 +1,4 @@
+import { isClearanceProduct } from '../utils/clearance';
 import type { ChangeEvent } from 'react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { HaichuanWarehouseLot, PurchaseRecord, PurchaseRow, SalesSuggestionRow, SkuItem } from '../types';
@@ -287,6 +288,7 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
     }
 
     const applySavedOverride = (row: SalesSuggestionRow): SalesSuggestionRow => {
+      if (isClearanceProduct(skuItems, row.shopName, row.sku)) return { ...row, targetQuantity: 0, suggestedQuantity: 0, estimatedCartons: 0, estimatedCbm: 0, messages: ['清仓不补货'] };
       const inTransitQuantity = inTransitBySku.get(skuKey(row.sku)) ?? row.inTransitQuantity;
       const pendingPoolQuantity = pendingPoolBySku.get(skuKey(row.sku)) ?? row.pendingPoolQuantity ?? 0;
       const haichuanStockQuantity = haichuanStockBySku.get(skuKey(row.sku)) ?? 0;
@@ -365,7 +367,8 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
       const pendingPoolQuantity = pendingPoolBySku.get(key) ?? 0;
       const haichuanStockQuantity = haichuanStockBySku.get(key) ?? 0;
       const directTarget = !isNotBuyable && selectedStore === 'Aicom' ? aicomDirectTargetQuantity(newProductRank, rawMonthlySales) : null;
-      const targetQuantity = directTarget?.targetQuantity ?? calculatedTargetQuantity;
+      const clearance = isClearanceProduct(skuItems, row.shopName || selectedStore, row.sku);
+      const targetQuantity = clearance ? 0 : directTarget?.targetQuantity ?? calculatedTargetQuantity;
       const rawAutoSuggestedQuantity = Math.max(round(
         targetQuantity
         - localStockQuantity
@@ -377,7 +380,7 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
         2,
       ), 0);
       const autoSuggestedQuantity = applySuggestedQuantityMinimum(monthlySales, rawAutoSuggestedQuantity);
-      const suggestedQuantity = suggestedQuantityOverrides[row.rowId] ?? autoSuggestedQuantity;
+      const suggestedQuantity = clearance ? 0 : suggestedQuantityOverrides[row.rowId] ?? autoSuggestedQuantity;
       const estimatedCartons =
         skuItem && skuItem.unitsPerCarton > 0 ? round(suggestedQuantity / skuItem.unitsPerCarton, 2) : null;
       const estimatedCbm =
@@ -385,6 +388,7 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
           ? round(suggestedQuantity * skuItem.unitCbm, 4)
           : null;
       const messages: string[] = [];
+      if (clearance) messages.push('清仓不补货');
 
       if (!row.sku.trim()) messages.push('SKU 为空');
       if (!skuItem && row.sku.trim()) messages.push('未录入 SKU 资料');
@@ -444,7 +448,7 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
   }, [purchasePool]);
 
   function validSuggestionRows(rows: SalesSuggestionRow[]) {
-    return rows.filter((row) => row.suggestedQuantity > 0 && !hasMissingSkuData(row));
+    return rows.filter((row) => row.suggestedQuantity > 0 && !hasMissingSkuData(row) && !isClearanceProduct(skuItems, row.shopName, row.sku));
   }
 
   function suggestedQuantityInputValue(row: SalesSuggestionRow) {

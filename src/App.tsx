@@ -1,3 +1,4 @@
+import { isClearanceProduct } from './utils/clearance';
 import { PurchasedProductsPage } from './pages/PurchasedProductsPage';
 import { createSessionLoad, publishCloudTask } from './utils/cloudLoadTasks';
 import { AlibabaSignedTimeCheck } from './components/AlibabaSignedTimeCheck';
@@ -599,6 +600,8 @@ function App() {
   }
 
   async function appendPurchaseRecords(records: PurchaseRecord[]) {
+    const clearance = records.filter(record => isClearanceProduct(skuItems, record.shopName, record.sku));
+    if (clearance.length) throw new Error('以下商品已标记清仓不补货，请从新采购任务中移除：' + clearance.map(record => record.sku).join('、'));
     try {
       const assignedRecords = assignBuyerEmails(records).map((record) => ({
         ...record,
