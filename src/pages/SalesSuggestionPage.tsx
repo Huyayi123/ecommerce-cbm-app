@@ -355,8 +355,9 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
         ? { monthlySales: rawMonthlySales, message: inventory?.historicalSalesMessage ?? '' }
         : forecastMonthlySales(selectedStore, newProductRank, rawMonthlySales);
       const monthlySales = forecast.monthlySales;
-      const stockMonths = stockMonthsForMonthlySales(monthlySales);
-      const calculatedTargetQuantity = round(monthlySales * stockMonths, 2);
+      const targetSalesBasis = monthlySales * 0.5;
+      const stockMonths = stockMonthsForMonthlySales(targetSalesBasis);
+      const calculatedTargetQuantity = round(targetSalesBasis * stockMonths, 2);
       const localStockQuantity = inventory?.localStockQuantity ?? 0;
       const takealotStockQuantity = inventory?.takealotStockQuantity ?? 0;
       const stockOnWayQuantity = inventory?.stockOnWayQuantity ?? 0;
