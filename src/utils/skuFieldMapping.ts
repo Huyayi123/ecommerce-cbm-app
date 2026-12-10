@@ -1,4 +1,3 @@
-import { writeOuterCarton } from './outerCarton';
 import type { SkuItem } from '../types';
 import { hydrateSku } from './calculations';
 import { canonicalShopName } from './shops';
@@ -48,6 +47,9 @@ export type SupabaseSkuRow = {
   shop_name: string | null;
   buyer_name: string | null;
   is_seasonal?: boolean | null;
+  outer_carton_length_cm?: number | null;
+  outer_carton_width_cm?: number | null;
+  outer_carton_height_cm?: number | null;
   box_length_cm: number | null;
   box_width_cm: number | null;
   box_height_cm: number | null;
@@ -98,6 +100,9 @@ export function supabaseSkuToFrontend(row: SupabaseSkuRow): SkuItem {
     shopName: canonicalShopName(row.shop_name ?? ''),
     buyerName: row.buyer_name ?? '',
     isSeasonal: Boolean(row.is_seasonal ?? false),
+    outerCartonLengthCm: Number(row.outer_carton_length_cm ?? 0),
+    outerCartonWidthCm: Number(row.outer_carton_width_cm ?? 0),
+    outerCartonHeightCm: Number(row.outer_carton_height_cm ?? 0),
     cartonLengthCm: Number(row.box_length_cm ?? row.carton_length_cm ?? 0),
     cartonWidthCm: Number(row.box_width_cm ?? row.carton_width_cm ?? 0),
     cartonHeightCm: Number(row.box_height_cm ?? row.carton_height_cm ?? 0),
@@ -127,11 +132,14 @@ export function frontendSkuToSupabase(item: SkuItem): SupabaseSkuRow {
     shop_name: canonicalShopName(item.shopName),
     buyer_name: item.buyerName,
     is_seasonal: item.isSeasonal,
+    outer_carton_length_cm: item.outerCartonLengthCm ?? 0,
+    outer_carton_width_cm: item.outerCartonWidthCm ?? 0,
+    outer_carton_height_cm: item.outerCartonHeightCm ?? 0,
     box_length_cm: item.cartonLengthCm,
     box_width_cm: item.cartonWidthCm,
     box_height_cm: item.cartonHeightCm,
     units_per_carton: item.unitsPerCarton,
-    notes: writeOuterCarton(item),
+    notes: item.notes,
     updated_at: item.updatedAt || new Date().toISOString(),
   };
 }

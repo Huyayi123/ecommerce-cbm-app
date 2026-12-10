@@ -1,4 +1,3 @@
-import { readOuterCarton } from './outerCarton';
 import { isClearanceProduct } from './clearance';
 import type { CalculationRow, ContainerSummary, PurchaseRow, SkuItem } from '../types';
 import { round } from './number';
@@ -27,7 +26,6 @@ export function hydrateSku(item: HydratableSku): SkuItem {
   const unitCbm = unitCbmFromManual || unitCbmFromTotal || unitCbmFromCarton;
   const cbmSource = unitCbmFromManual ? 'imported' : unitCbmFromTotal ? 'total' : unitCbmFromCarton ? 'carton' : 'missing';
   return {
-    ...readOuterCarton(item.notes ?? ''),
     ...item,
     internalCode: item.internalCode ?? '',
     tsin: item.tsin ?? '',

@@ -25,6 +25,9 @@ const SKU_SELECT_COLUMNS = [
   'shop_name',
   'buyer_name',
   'is_seasonal',
+  'outer_carton_length_cm',
+  'outer_carton_width_cm',
+  'outer_carton_height_cm',
   'box_length_cm',
   'box_width_cm',
   'box_height_cm',
@@ -913,6 +916,7 @@ export async function replaceSkuItems(items: SkuItem[]): Promise<void> {
     const { error } = await client.from('sku_items').upsert(normalizedItems.map(frontendSkuToSupabase), { onConflict: 'id' });
     if (error) {
       console.error(error);
+      if (normalizedItems.some(item => (item.outerCartonLengthCm ?? 0) > 0 || (item.outerCartonWidthCm ?? 0) > 0 || (item.outerCartonHeightCm ?? 0) > 0)) throw new Error('整箱尺寸保存失败，请先执行整箱尺寸数据库迁移：' + formatErrorMessage(error));
       if (!isMissingColumnError(error)) throw new Error(formatErrorMessage(error));
       const { error: legacyError } = await client.from('sku_items').upsert(normalizedItems.map(frontendSkuToLegacySupabase), { onConflict: 'id' });
       if (legacyError) throwSupabaseError(legacyError);
