@@ -165,9 +165,6 @@ function toDraft(item: SkuItem): DraftSku {
   };
 }
 
-function sourceLabel(source: SkuItem['cbmSource']): string {
-  return source === 'imported' ? '导入单品CBM' : source === 'total' ? '总CBM/总数量' : source === 'carton' ? '长宽高计算' : '缺失';
-}
 
 function combineSkuItemsForMatching(localItems: SkuItem[], remoteMatches: SkuItem[]): SkuItem[] {
   const byId = new Map<string, SkuItem>();
@@ -191,7 +188,6 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
   const [shopFilter, setShopFilter] = useState('');
   const [pageSize, setPageSize] = useState(100);
   const [page, setPage] = useState(1);
-  const calculated = useMemo(() => hydrateSku({ ...draft, id: draft.id || 'preview' }), [draft]);
   const tableColSpan = visibleColumns.size + 1;
   const shopOptions = useMemo(
     () => CANONICAL_SHOP_NAMES.filter((shop) => items.some((item) => canonicalShopName(item.shopName) === shop)),
@@ -498,12 +494,6 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
         <label className="sku-dimension-field">整箱宽cm（选填）<input type="number" min="0" step="any" value={draft.outerCartonWidthCm ?? 0} onChange={event => updateField('outerCartonWidthCm', Number(event.target.value))} /></label>
         <label className="sku-dimension-field">整箱高cm（选填）<input type="number" min="0" step="any" value={draft.outerCartonHeightCm ?? 0} onChange={event => updateField('outerCartonHeightCm', Number(event.target.value))} /></label>
         <label className="sku-dimension-field">每箱数量<input type="number" min="0" value={draft.unitsPerCarton} onChange={(event) => updateField('unitsPerCarton', Number(event.target.value))} /></label>
-        </div>
-        <div className="computed wide">
-          <span>长宽高CBM：{calculated.cartonCbm.toFixed(8)} CBM</span>
-          <span>单品体积：{calculated.unitCbm.toFixed(8)} CBM</span>
-          <span>来源：{sourceLabel(calculated.cbmSource)}</span>
-        </div>
         {canEditData && <div className="form-actions">
           <button className="primary" type="button" onClick={saveItem} disabled={isSavingItem || (!draft.sku.trim() && !draft.productName.trim() && !draft.englishName.trim())}>{isSavingItem ? '保存中...' : editingId ? '保存修改' : '新增 SKU'}</button>
           <button type="button" onClick={resetForm}>清空</button>

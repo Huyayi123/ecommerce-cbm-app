@@ -2083,3 +2083,5 @@ tbody tr:last-child td {
   height: 16px;
   flex: 0 0 16px;
 }
+
+.sku-packing-row > .form-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
