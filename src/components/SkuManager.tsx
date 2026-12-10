@@ -500,6 +500,8 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
         </div>}
       </div>
 
+      </div>
+
       <div className="column-settings">
         <strong>列显示设置</strong>
         {columnOptions.map((column) => (
