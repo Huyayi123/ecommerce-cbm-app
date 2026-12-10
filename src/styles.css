@@ -2040,3 +2040,19 @@ tbody tr:last-child td {
 }
 
 .required-star { color: #dc2626; font-weight: 700; }
+
+.sku-form > label {
+  position: relative;
+}
+.sku-form .required-star {
+  position: absolute;
+  left: -11px;
+  bottom: 7px;
+  font-size: 24px;
+  line-height: 22px;
+  pointer-events: none;
+}
+.sku-form .sku-dimension-field input {
+  width: 50%;
+  min-width: 0;
+}
