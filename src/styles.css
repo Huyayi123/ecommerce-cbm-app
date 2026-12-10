@@ -2056,3 +2056,30 @@ tbody tr:last-child td {
   width: 50%;
   min-width: 0;
 }
+
+.sku-packing-row {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
+}
+.sku-form .sku-packing-row > label {
+  position: relative;
+  flex: 0 1 140px;
+  min-width: 100px;
+}
+.sku-form .sku-packing-row .sku-dimension-field input {
+  width: 100%;
+}
+.sku-form .sku-packing-row .checkbox-field {
+  flex-direction: row;
+  align-items: center;
+  height: 36px;
+  white-space: nowrap;
+}
+.sku-form .sku-packing-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+}

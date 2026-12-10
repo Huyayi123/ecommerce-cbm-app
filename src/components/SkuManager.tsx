@@ -488,6 +488,7 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
         <label>总数量<input type="number" min="0" value={draft.totalQuantity} onChange={(event) => updateField('totalQuantity', Number(event.target.value))} /></label>
         <label>店铺<input value={draft.shopName} onChange={(event) => updateField('shopName', event.target.value)} /></label>
         <label>采购人<span className="required-star" aria-label="必填"> *</span><input required value={draft.buyerName} onChange={(event) => updateField('buyerName', event.target.value)} /></label>
+        <div className="sku-packing-row">
         <label className="checkbox-field"><input type="checkbox" checked={draft.isSeasonal} onChange={(event) => updateField('isSeasonal', event.target.checked)} />季节性产品</label>
         <label className="checkbox-field"><input type="checkbox" checked={isClearance(draft)} onChange={event => updateField('notes', clearanceNotes(draft.notes, event.target.checked))} />清仓不补货</label>
         <label className="sku-dimension-field">长cm<span className="required-star" aria-label="必填"> *</span><input required type="number" min="0" value={draft.cartonLengthCm} onChange={(event) => updateField('cartonLengthCm', Number(event.target.value))} /></label>
@@ -496,7 +497,8 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
         <label className="sku-dimension-field">整箱长cm（选填）<input type="number" min="0" step="any" value={draft.outerCartonLengthCm ?? 0} onChange={event => updateField('outerCartonLengthCm', Number(event.target.value))} /></label>
         <label className="sku-dimension-field">整箱宽cm（选填）<input type="number" min="0" step="any" value={draft.outerCartonWidthCm ?? 0} onChange={event => updateField('outerCartonWidthCm', Number(event.target.value))} /></label>
         <label className="sku-dimension-field">整箱高cm（选填）<input type="number" min="0" step="any" value={draft.outerCartonHeightCm ?? 0} onChange={event => updateField('outerCartonHeightCm', Number(event.target.value))} /></label>
-        <label>每箱数量<input type="number" min="0" value={draft.unitsPerCarton} onChange={(event) => updateField('unitsPerCarton', Number(event.target.value))} /></label>
+        <label className="sku-dimension-field">每箱数量<input type="number" min="0" value={draft.unitsPerCarton} onChange={(event) => updateField('unitsPerCarton', Number(event.target.value))} /></label>
+        </div>
         <div className="computed wide">
           <span>长宽高CBM：{calculated.cartonCbm.toFixed(8)} CBM</span>
           <span>单品体积：{calculated.unitCbm.toFixed(8)} CBM</span>
