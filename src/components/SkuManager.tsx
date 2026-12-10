@@ -149,6 +149,9 @@ function toDraft(item: SkuItem): DraftSku {
     buyerName: item.buyerName,
     isSeasonal: item.isSeasonal,
     purchasePrice: item.purchasePrice,
+    outerCartonLengthCm: item.outerCartonLengthCm ?? 0,
+    outerCartonWidthCm: item.outerCartonWidthCm ?? 0,
+    outerCartonHeightCm: item.outerCartonHeightCm ?? 0,
     cartonLengthCm: item.cartonLengthCm,
     cartonWidthCm: item.cartonWidthCm,
     cartonHeightCm: item.cartonHeightCm,
@@ -237,6 +240,15 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
 
   async function saveItem() {
     if (!canEditData || isSavingItem || (!draft.sku.trim() && !draft.productName.trim() && !draft.englishName.trim())) return;
+    const missing = [
+      !draft.manufacturerName.trim() && '厂家名',
+      !(Number.isFinite(draft.purchasePrice) && draft.purchasePrice > 0) && '采购单价',
+      !draft.buyerName.trim() && '采购人',
+      !(Number.isFinite(draft.cartonLengthCm) && draft.cartonLengthCm > 0) && '长',
+      !(Number.isFinite(draft.cartonWidthCm) && draft.cartonWidthCm > 0) && '宽',
+      !(Number.isFinite(draft.cartonHeightCm) && draft.cartonHeightCm > 0) && '高',
+    ].filter(Boolean);
+    if (missing.length) { setImportMessage('请补齐必填项（价格和尺寸须大于0）：' + missing.join('、')); return; }
     const item = hydrateSku({
       ...draft,
       id: editingId ?? crypto.randomUUID(),
@@ -469,18 +481,21 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
         <label>图片链接<input value={draft.imageUrl} onChange={(event) => updateField('imageUrl', event.target.value)} /></label>
         <label>库位<input value={draft.storageLocation} onChange={(event) => updateField('storageLocation', event.target.value)} /></label>
         <label>采购链接<input value={draft.purchaseUrl} onChange={(event) => updateField('purchaseUrl', event.target.value)} /></label>
-        <label>厂家名<input value={draft.manufacturerName} onChange={(event) => updateField('manufacturerName', event.target.value)} /></label>
-        <label>采购单价<input type="number" min="0" step="0.01" value={draft.purchasePrice} onChange={(event) => updateField('purchasePrice', Number(event.target.value))} /></label>
+        <label>厂家名<span className="required-star" aria-label="必填"> *</span><input required value={draft.manufacturerName} onChange={(event) => updateField('manufacturerName', event.target.value)} /></label>
+        <label>采购单价<span className="required-star" aria-label="必填"> *</span><input required type="number" min="0" step="0.01" value={draft.purchasePrice} onChange={(event) => updateField('purchasePrice', Number(event.target.value))} /></label>
         <label>单品CBM<input type="number" min="0" step="0.00000001" value={draft.manualUnitCbm} onChange={(event) => updateField('manualUnitCbm', Number(event.target.value))} /></label>
         <label>总CBM<input type="number" min="0" step="0.0001" value={draft.totalCbm} onChange={(event) => updateField('totalCbm', Number(event.target.value))} /></label>
         <label>总数量<input type="number" min="0" value={draft.totalQuantity} onChange={(event) => updateField('totalQuantity', Number(event.target.value))} /></label>
         <label>店铺<input value={draft.shopName} onChange={(event) => updateField('shopName', event.target.value)} /></label>
-        <label>采购人<input value={draft.buyerName} onChange={(event) => updateField('buyerName', event.target.value)} /></label>
+        <label>采购人<span className="required-star" aria-label="必填"> *</span><input required value={draft.buyerName} onChange={(event) => updateField('buyerName', event.target.value)} /></label>
         <label className="checkbox-field"><input type="checkbox" checked={draft.isSeasonal} onChange={(event) => updateField('isSeasonal', event.target.checked)} />季节性产品</label>
         <label className="checkbox-field"><input type="checkbox" checked={isClearance(draft)} onChange={event => updateField('notes', clearanceNotes(draft.notes, event.target.checked))} />清仓不补货</label>
-        <label>长cm<input type="number" min="0" value={draft.cartonLengthCm} onChange={(event) => updateField('cartonLengthCm', Number(event.target.value))} /></label>
-        <label>宽cm<input type="number" min="0" value={draft.cartonWidthCm} onChange={(event) => updateField('cartonWidthCm', Number(event.target.value))} /></label>
-        <label>高cm<input type="number" min="0" value={draft.cartonHeightCm} onChange={(event) => updateField('cartonHeightCm', Number(event.target.value))} /></label>
+        <label>长cm<span className="required-star" aria-label="必填"> *</span><input required type="number" min="0" value={draft.cartonLengthCm} onChange={(event) => updateField('cartonLengthCm', Number(event.target.value))} /></label>
+        <label>宽cm<span className="required-star" aria-label="必填"> *</span><input required type="number" min="0" value={draft.cartonWidthCm} onChange={(event) => updateField('cartonWidthCm', Number(event.target.value))} /></label>
+        <label>高cm<span className="required-star" aria-label="必填"> *</span><input required type="number" min="0" value={draft.cartonHeightCm} onChange={(event) => updateField('cartonHeightCm', Number(event.target.value))} /></label>
+        <label>大箱长cm（选填）<input type="number" min="0" step="any" value={draft.outerCartonLengthCm ?? 0} onChange={event => updateField('outerCartonLengthCm', Number(event.target.value))} /></label>
+        <label>大箱宽cm（选填）<input type="number" min="0" step="any" value={draft.outerCartonWidthCm ?? 0} onChange={event => updateField('outerCartonWidthCm', Number(event.target.value))} /></label>
+        <label>大箱高cm（选填）<input type="number" min="0" step="any" value={draft.outerCartonHeightCm ?? 0} onChange={event => updateField('outerCartonHeightCm', Number(event.target.value))} /></label>
         <label>每箱数量<input type="number" min="0" value={draft.unitsPerCarton} onChange={(event) => updateField('unitsPerCarton', Number(event.target.value))} /></label>
         <div className="computed wide">
           <span>长宽高CBM：{calculated.cartonCbm.toFixed(8)} CBM</span>

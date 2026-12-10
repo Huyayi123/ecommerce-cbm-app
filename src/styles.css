@@ -2038,3 +2038,5 @@ tbody tr:last-child td {
   width: min(760px, 100%);
   margin: 0 auto;
 }
+
+.required-star { color: #dc2626; font-weight: 700; }

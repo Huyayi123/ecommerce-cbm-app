@@ -1,3 +1,4 @@
+import { writeOuterCarton } from './outerCarton';
 import type { SkuItem } from '../types';
 import { hydrateSku } from './calculations';
 import { canonicalShopName } from './shops';
@@ -130,7 +131,7 @@ export function frontendSkuToSupabase(item: SkuItem): SupabaseSkuRow {
     box_width_cm: item.cartonWidthCm,
     box_height_cm: item.cartonHeightCm,
     units_per_carton: item.unitsPerCarton,
-    notes: item.notes,
+    notes: writeOuterCarton(item),
     updated_at: item.updatedAt || new Date().toISOString(),
   };
 }

@@ -13,6 +13,9 @@ export type SkuItem = {
   buyerName: string;
   isSeasonal: boolean;
   purchasePrice: number;
+  outerCartonLengthCm?: number;
+  outerCartonWidthCm?: number;
+  outerCartonHeightCm?: number;
   cartonLengthCm: number;
   cartonWidthCm: number;
   cartonHeightCm: number;
