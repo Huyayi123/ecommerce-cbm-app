@@ -21,7 +21,25 @@ export function PurchasedProductsPage({ records, skuItems, lots }: Props) {
     return [
       ...records.filter(r => r.status !== 'cancelled' && (r.poolStatus === 'submitted_to_pool' || r.poolStatus === 'sent_to_inventory')).map(r => ({ ...enrich(r), key: `record-${r.id}`, source: r.poolStatus === 'submitted_to_pool' ? '采购订单池' : '采购 / 在途库存', state: purchaseStatuses[r.status], quantity: r.confirmedPurchaseQuantity ?? r.purchaseQuantity, reference: r.purchaseBatchName || r.purchasePoolName || r.id, batch: r.purchaseBatchId || r.purchasePoolId || r.purchaseBatchName || r.purchasePoolName, loadingType: r.loadingType || '整柜', date: r.purchaseDate || r.purchaseBatchDate || r.containerDate || '' })),
       ...lots.filter(l => l.remainingCartonCount > 0).flatMap(lot => (lot.productDetails.length ? lot.productDetails : [null]).map((detail, index) => { const l = detail ? { ...lot, sku: detail.sku, internalCode: detail.internalCode, productName: detail.productName, englishName: detail.englishName, imageUrl: detail.sku === lot.sku ? lot.imageUrl : '', remainingProductQuantity: detail.quantity } : lot; return ({ ...enrich(l), key: `lot-${l.id}-${index}`, source: '海川仓库库存', state: warehouseStatuses[l.status], quantity: l.remainingProductQuantity, reference: recordMap.get(l.purchaseRecordId)?.purchaseBatchName || recordMap.get(l.purchaseRecordId)?.purchasePoolName || l.purchaseRecordId, batch: recordMap.get(l.purchaseRecordId)?.purchaseBatchId || recordMap.get(l.purchaseRecordId)?.purchasePoolId || recordMap.get(l.purchaseRecordId)?.purchaseBatchName || recordMap.get(l.purchaseRecordId)?.purchasePoolName || '', loadingType: '海川', date: recordMap.get(l.purchaseRecordId)?.purchaseDate || recordMap.get(l.purchaseRecordId)?.purchaseBatchDate || '' }); })),
-    ];
+    ].flatMap(row => {
+      const children = 'mixedGroups' in row
+        ? row.mixedGroups.flatMap(group => group.lines.map(line => ({ ...line, groupId: group.id, groupName: group.groupName, cartons: group.cartonCount })))
+        : [];
+      return [{ ...row, mixedGroup: '' }, ...children.filter(child => child.sku.trim()).map(child => {
+        const sku = skuMap.get(child.sku);
+        return {
+          ...row,
+          key: `${row.key}-mixed-${child.groupId}-${child.id}`,
+          sku: child.sku,
+          productName: child.productName || sku?.productName || '',
+          englishName: child.englishName || sku?.englishName || '',
+          internalCode: sku?.internalCode || '',
+          imageUrl: sku?.imageUrl || '',
+          quantity: child.quantity,
+          mixedGroup: `${child.groupName} ${child.cartons}件（主商品：${row.sku}）`,
+        };
+      })];
+    });
   }, [records, skuItems, lots]);
   const recentMonths = Array.from({ length: 3 }, (_, index) => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth() - index, 1).toLocaleDateString('sv-SE').slice(0, 7); });
   const months = Array.from(new Set(rows.map(row => row.date.slice(0, 7)).filter(Boolean))).sort().reverse();
@@ -53,9 +71,9 @@ export function PurchasedProductsPage({ records, skuItems, lots }: Props) {
     </form>
     {submitted !== null && <>
     <p>共 {visible.length} 条明细</p>
-    <div className="table-wrap" style={{ overflowX: 'auto' }}><table><thead><tr>{['图片', 'SKU', '商品名称', '英文名称', '内部编号', '来源', '状态', '数量', '采购人', '采购批次 / 关联记录', '日期'].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>
-      {visible.map(row => <tr key={row.key}><td>{row.imageUrl ? <img src={row.imageUrl} alt={row.productName} loading="lazy" style={{ width: 48, height: 48, objectFit: 'contain' }} /> : '—'}</td><td>{row.sku}</td><td>{row.productName}</td><td>{row.englishName || '—'}</td><td>{row.internalCode || '—'}</td><td>{row.source}</td><td>{row.state}</td><td>{row.quantity}</td><td>{row.buyerName || '—'}</td><td>{row.reference || '—'}</td><td>{row.date || '—'}</td></tr>)}
-      {!visible.length && <tr><td colSpan={11}>暂无符合条件的已采购商品</td></tr>}
+    <div className="table-wrap" style={{ overflowX: 'auto' }}><table><thead><tr>{['图片', 'SKU', '商品名称', '英文名称', '内部编号', '来源', '状态', '数量', '混装组 / 主商品', '采购人', '采购批次 / 关联记录', '日期'].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>
+      {visible.map(row => <tr key={row.key}><td>{row.imageUrl ? <img src={row.imageUrl} alt={row.productName} loading="lazy" style={{ width: 48, height: 48, objectFit: 'contain' }} /> : '—'}</td><td>{row.sku}</td><td>{row.productName}</td><td>{row.englishName || '—'}</td><td>{row.internalCode || '—'}</td><td>{row.source}</td><td>{row.state}</td><td>{row.quantity}</td><td>{row.mixedGroup || '—'}</td><td>{row.buyerName || '—'}</td><td>{row.reference || '—'}</td><td>{row.date || '—'}</td></tr>)}
+      {!visible.length && <tr><td colSpan={12}>暂无符合条件的已采购商品</td></tr>}
     </tbody></table></div>
     </>}
   </section>;
