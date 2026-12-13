@@ -144,24 +144,30 @@ function mapLoadingBatch(row: Record<string, unknown>, items: HaichuanLoadingIte
   };
 }
 
+async function readAllHaichuanRows(makePage: (from: number, to: number) => PromiseLike<{ data: Record<string, unknown>[] | null; error: unknown }>): Promise<Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = [];
+  const pageSize = 500;
+  for (;;) {
+    const { data, error } = await makePage(rows.length, rows.length + pageSize - 1);
+    if (error) throw new Error(formatErrorMessage(error));
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length === 0) return rows;
+  }
+}
+
 export async function fetchHaichuanData(): Promise<HaichuanData> {
   const db = client();
-  const [inboundResult, lotsResult, batchesResult] = await Promise.all([
-    db.from('haichuan_inbound_items').select('*').order('created_at', { ascending: false }),
-    db.from('haichuan_warehouse_lots').select('*').order('created_at', { ascending: false }),
-    db.from('haichuan_loading_batches').select('*').order('container_date', { ascending: false }).order('created_at', { ascending: false }),
+  const [inboundRows, lotRows, batchRows] = await Promise.all([
+    readAllHaichuanRows((from, to) => db.from('haichuan_inbound_items').select('*').order('created_at', { ascending: false }).order('id').range(from, to)),
+    readAllHaichuanRows((from, to) => db.from('haichuan_warehouse_lots').select('*').order('created_at', { ascending: false }).order('id').range(from, to)),
+    readAllHaichuanRows((from, to) => db.from('haichuan_loading_batches').select('*').order('container_date', { ascending: false }).order('created_at', { ascending: false }).order('id').range(from, to)),
   ]);
-  if (inboundResult.error) throw new Error(formatErrorMessage(inboundResult.error));
-  if (lotsResult.error) throw new Error(formatErrorMessage(lotsResult.error));
-  if (batchesResult.error) throw new Error(formatErrorMessage(batchesResult.error));
-
-  const batchRows = (batchesResult.data ?? []) as Array<Record<string, unknown>>;
   const batchIds = batchRows.map((row) => textValue(row.id)).filter(Boolean);
-  let itemRows: Array<Record<string, unknown>> = [];
-  if (batchIds.length > 0) {
-    const { data, error } = await db.from('haichuan_loading_items').select('*').in('batch_id', batchIds).order('created_at');
-    if (error) throw new Error(formatErrorMessage(error));
-    itemRows = (data ?? []) as Array<Record<string, unknown>>;
+  const itemRows: Record<string, unknown>[] = [];
+  for (let offset = 0; offset < batchIds.length; offset += 50) {
+    const ids = batchIds.slice(offset, offset + 50);
+    itemRows.push(...await readAllHaichuanRows((from, to) => db.from('haichuan_loading_items').select('*').in('batch_id', ids).order('created_at').order('id').range(from, to)));
   }
   const itemsByBatch = new Map<string, HaichuanLoadingItem[]>();
   for (const row of itemRows) {
@@ -169,8 +175,8 @@ export async function fetchHaichuanData(): Promise<HaichuanData> {
     itemsByBatch.set(item.batchId, [...(itemsByBatch.get(item.batchId) ?? []), item]);
   }
   return {
-    inboundItems: ((inboundResult.data ?? []) as Array<Record<string, unknown>>).map(mapInbound),
-    warehouseLots: ((lotsResult.data ?? []) as Array<Record<string, unknown>>).map(mapWarehouseLot),
+    inboundItems: inboundRows.map(mapInbound),
+    warehouseLots: lotRows.map(mapWarehouseLot),
     loadingBatches: batchRows.map((row) => mapLoadingBatch(row, itemsByBatch.get(textValue(row.id)) ?? [])),
   };
 }

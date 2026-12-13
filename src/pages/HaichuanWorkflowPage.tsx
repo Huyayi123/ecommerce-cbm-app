@@ -679,7 +679,7 @@ export function HaichuanWorkflowPage({
                   </Fragment>;
                 })}</tbody>
               </table></div>
-              <div className="form-actions"><button className="primary" type="button" disabled={Boolean(busyKey)} onClick={() => void reviewBatch(true)}>{busyKey ? '正在处理...' : '确认进入海运在途'}</button><button type="button" disabled={Boolean(busyKey)} onClick={() => void reviewBatch(false)}>退回海川</button></div>
+              <div className="form-actions"><button className="primary" type="button" disabled={Boolean(busyKey) || activeBatch.items.length === 0} onClick={() => void reviewBatch(true)}>{busyKey ? '正在处理...' : '确认进入海运在途'}</button><button type="button" disabled={Boolean(busyKey)} onClick={() => void reviewBatch(false)}>退回海川</button></div>
             </div>
           )}
         </div>
