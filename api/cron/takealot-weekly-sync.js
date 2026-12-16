@@ -1,23 +1,8 @@
-import { purchaseTarget, stockMonthsForMonthlySales } from '../../src/utils/purchaseTarget.js';
+import { applySuggestedQuantityMinimum, suggestedPurchase, newProductRulesForStore, aicomDirectTargetQuantity, forecastMonthlySales, purchaseTarget, stockMonthsForMonthlySales } from '../../src/utils/purchaseTarget.js';
 import { availabilityStatusFor, enrichOffersWithHistoricalSales } from '../_lib/takealotHistoricalSales.js';
 
 const DEFAULT_SYNC_STORES = ['Bestby', 'Aicom', 'Arfast'];
 const LOCAL_STOCK_BUFFER = 4;
-const NEW_PRODUCT_RULES = {
-  Bestby: [
-    { limit: 60, multiplier: 3 },
-    { limit: 100, multiplier: 2 },
-    { limit: 200, multiplier: 1.5 },
-  ],
-  Arfast: [
-    { limit: 15, multiplier: 3 },
-    { limit: 40, multiplier: 1.5 },
-  ],
-  Aicom: [
-    { limit: 25, multiplier: 2 },
-  ],
-};
-
 function numberValue(value) {
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -73,74 +58,6 @@ function sumSalesUnits(value) {
   if (Array.isArray(value)) return value.reduce((total, item) => total + numberValue(item?.sales_units ?? item), 0);
   if (value && typeof value === 'object') return numberValue(value.sales_units);
   return numberValue(value);
-}
-
-function shanghaiMonthAndDay(orderDate) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Shanghai',
-    month: 'numeric',
-    day: 'numeric',
-  }).formatToParts(orderDate);
-  return {
-    month: Number(parts.find((part) => part.type === 'month')?.value ?? 0),
-    day: Number(parts.find((part) => part.type === 'day')?.value ?? 0),
-  };
-}
-
-function newProductRulesForStore(storeName) {
-  return NEW_PRODUCT_RULES[storeName] || [];
-}
-
-function newProductMultiplierForRank(storeName, rank) {
-  const rule = newProductRulesForStore(storeName).find((item) => rank > 0 && rank <= item.limit);
-  return rule?.multiplier ?? 1;
-}
-
-function applySuggestedQuantityMinimum(monthlySales, quantity) {
-  if (monthlySales >= 10 && quantity > 0 && quantity < 50) return 50;
-  if (monthlySales >= 5 && monthlySales < 10 && quantity > 0 && quantity < 30) return 30;
-  return quantity;
-}
-
-function aicomDirectTargetQuantity(rank, rawMonthlySales) {
-  if (rank <= 0 || rank > 15) return null;
-  if (rawMonthlySales <= 3) {
-    return {
-      targetQuantity: 0,
-      message: `新品预测：第 ${rank} 新，原始销量 ${rawMonthlySales}，未超过 3，暂不补订`,
-    };
-  }
-  if (rawMonthlySales <= 5) {
-    return {
-      targetQuantity: 40,
-      message: `新品预测：第 ${rank} 新，原始销量 ${rawMonthlySales}，目标补货 40 个`,
-    };
-  }
-  if (rawMonthlySales <= 8) {
-    return {
-      targetQuantity: 50,
-      message: `新品预测：第 ${rank} 新，原始销量 ${rawMonthlySales}，目标补货 50 个`,
-    };
-  }
-  return {
-    targetQuantity: 60,
-    message: `新品预测：第 ${rank} 新，原始销量 ${rawMonthlySales}，目标补货 60 个`,
-  };
-}
-
-function forecastMonthlySales(storeName, rank, rawMonthlySales) {
-  if (storeName === 'Aicom' && rank > 0 && rank <= 15) {
-    return { monthlySales: rawMonthlySales, message: '' };
-  }
-
-  const multiplier = newProductMultiplierForRank(storeName, rank);
-  if (multiplier > 1 && rawMonthlySales > 0) {
-    return {
-      monthlySales: rawMonthlySales * multiplier,
-      message: `新品预测：第 ${rank} 新，原始销量 ${rawMonthlySales}，按 ${multiplier} 倍预测`,
-    };
-  }
-  return { monthlySales: rawMonthlySales, message: '' };
 }
 
 function buildNewProductRankMap(storeName, takealotRows) {
@@ -348,10 +265,10 @@ async function replaceContainerRows(rows) {
 
 async function fetchSkuItemsForSync() {
   try {
-    return await supabaseSelectAll('sku_items?select=sku,internal_code,product_name,english_name,image_url,manufacturer_name,shop_name,buyer_name,is_seasonal,units_per_carton,unit_cbm,total_cbm,total_quantity');
+    return await supabaseSelectAll('sku_items?select=sku,notes,internal_code,product_name,english_name,image_url,manufacturer_name,shop_name,buyer_name,is_seasonal,units_per_carton,unit_cbm,total_cbm,total_quantity');
   } catch (error) {
     if (!String(error?.message ?? error).includes('is_seasonal')) throw error;
-    return supabaseSelectAll('sku_items?select=sku,internal_code,product_name,english_name,image_url,manufacturer_name,shop_name,buyer_name,units_per_carton,unit_cbm,total_cbm,total_quantity');
+    return supabaseSelectAll('sku_items?select=sku,notes,internal_code,product_name,english_name,image_url,manufacturer_name,shop_name,buyer_name,units_per_carton,unit_cbm,total_cbm,total_quantity');
   }
 }
 
@@ -380,15 +297,23 @@ function jsonResponse(body, status = 200) {
 }
 
 async function buildStoreSuggestions(storeName) {
-  const [{ rows: takealotRows, pagesFetched, totalResults, fetchedRows, activeRows, disabledRows, duplicateRows }, skuItems, purchaseRecords, haichuanLots] = await Promise.all([
+  const inputs = await Promise.all([
     fetchTakealotRows(storeName),
     fetchSkuItemsForSync(),
     supabaseSelectAll('purchase_records?select=sku,purchase_quantity,confirmed_purchase_quantity,carton_count,units_per_carton,tail_quantity,mixed_groups,shop_name,status,pool_status'),
     supabaseSelectAll('haichuan_warehouse_lots?select=sku,shop_name,remaining_product_quantity,product_details'),
   ]);
 
+  return calculateStoreSuggestions(storeName, ...inputs);
+}
+
+export function calculateStoreSuggestions(storeName, inventory, skuItems, purchaseRecords, haichuanLots) {
+  const { rows: takealotRows, pagesFetched, totalResults, fetchedRows, activeRows, disabledRows, duplicateRows } = inventory;
   const newProductRankMap = buildNewProductRankMap(storeName, takealotRows);
   const skuMap = new Map(skuItems.filter((item) => skuKey(item.sku)).map((item) => [skuKey(item.sku), item]));
+  const clearanceSkus = new Set(skuItems.filter(item =>
+    skuKey(item.shop_name) === skuKey(storeName) && item.notes?.includes('[清仓不补货]')
+  ).map(item => skuKey(item.sku)));
   const skuCatalogRows = skuItems.length;
   const skuCatalogSkuRows = skuItems.filter((item) => skuKey(item.sku)).length;
   const inTransitMap = new Map();
@@ -441,9 +366,11 @@ async function buildStoreSuggestions(storeName) {
     const pendingPoolQuantity = pendingPoolMap.get(key) ?? 0;
     const haichuanStockQuantity = haichuanStockMap.get(key) ?? 0;
     const directTarget = !isNotBuyable && storeName === 'Aicom' ? aicomDirectTargetQuantity(newProductRank, rawMonthlySales) : null;
-    const targetQuantity = directTarget?.targetQuantity ?? calculatedTargetQuantity;
-    const rawSuggestedQuantity = Math.max(round(targetQuantity - localStockQuantity - takealotStockQuantity - stockOnWayQuantity - inTransitQuantity - pendingPoolQuantity - haichuanStockQuantity, 2), 0);
-    const suggestedQuantity = applySuggestedQuantityMinimum(monthlySales, rawSuggestedQuantity);
+    const clearance = clearanceSkus.has(key);
+    const targetQuantity = clearance ? 0 : directTarget?.targetQuantity ?? calculatedTargetQuantity;
+    const suggestedQuantity = clearance ? 0 : suggestedPurchase(monthlySales, targetQuantity, {
+      localStockQuantity, takealotStockQuantity, stockOnWayQuantity, inTransitQuantity, pendingPoolQuantity, haichuanStockQuantity,
+    });
     const manualUnitCbm = numberValue(skuItem?.unit_cbm);
     const totalCbm = numberValue(skuItem?.total_cbm);
     const totalQuantity = numberValue(skuItem?.total_quantity);
@@ -468,6 +395,7 @@ async function buildStoreSuggestions(storeName) {
       estimated_cartons: numberValue(skuItem?.units_per_carton) > 0 ? round(suggestedQuantity / numberValue(skuItem.units_per_carton), 2) : null,
       estimated_cbm: unitCbm > 0 ? round(suggestedQuantity * unitCbm, 4) : null,
       messages: [
+        ...(clearance ? ['清仓不补货'] : []),
         ...(skuItem ? [] : ['未录入 SKU 资料']),
         ...(skuItem?.is_seasonal ? ['季节性产品，请结合旺季/淡季人工确认采购量'] : []),
         ...(directTarget?.message ? [`${directTarget.message}，扣减库存和海运在途后建议 ${suggestedQuantity} 个`] : forecast.message ? [forecast.message] : []),

@@ -4,8 +4,8 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { HaichuanWarehouseLot, PurchaseRecord, PurchaseRow, SalesSuggestionRow, SkuItem } from '../types';
 import { parseSalesFile } from '../utils/fileParsers';
 import { round } from '../utils/number';
-import { effectivePurchaseQuantity, isInventoryRecord, withPurchaseTotals } from '../utils/purchaseRecords';
-import { purchaseTarget, savedPurchaseTarget } from '../utils/purchaseTarget.js';
+import { effectivePurchaseQuantity, withPurchaseTotals } from '../utils/purchaseRecords';
+import { suggestedPurchase, newProductRulesForStore, aicomDirectTargetQuantity, forecastMonthlySales, purchaseTarget, savedPurchaseTarget } from '../utils/purchaseTarget.js';
 import { stockMonthsRuleDescription } from '../utils/stockMonths';
 import { useSeasonalSales } from '../utils/seasonalSales';
 import { fetchTakealotInventory, type TakealotInventoryRow } from '../utils/takealot';
@@ -23,21 +23,6 @@ const DEFAULT_STORES = ['Bestby', 'Arfast', 'Aicom', 'MegaValue', 'KeepFit', 'Li
 const PURCHASE_POOL_STORAGE_PREFIX = 'sales-suggestion-purchase-pool:v1:';
 const SHARED_PURCHASE_POOL_STORAGE_KEY = `${PURCHASE_POOL_STORAGE_PREFIX}shared`;
 const STORE_NAME_MAP = new Map(DEFAULT_STORES.map((store) => [store.toLowerCase(), store]));
-const NEW_PRODUCT_RULES: Record<string, Array<{ limit: number; multiplier: number }>> = {
-  Bestby: [
-    { limit: 60, multiplier: 3 },
-    { limit: 100, multiplier: 2 },
-    { limit: 200, multiplier: 1.5 },
-  ],
-  Arfast: [
-    { limit: 15, multiplier: 3 },
-    { limit: 40, multiplier: 1.5 },
-  ],
-  Aicom: [
-    { limit: 25, multiplier: 2 },
-  ],
-};
-
 function canonicalStoreName(value: string): string {
   return STORE_NAME_MAP.get(value.trim().toLowerCase()) ?? '';
 }
@@ -94,64 +79,12 @@ function rawField(row: TakealotInventoryRow, keys: string[]): string {
   return '';
 }
 
-function applySuggestedQuantityMinimum(monthlySales: number, quantity: number): number {
-  if (monthlySales >= 10 && quantity > 0 && quantity < 50) return 50;
-  if (monthlySales >= 5 && monthlySales < 10 && quantity > 0 && quantity < 30) return 30;
-  return quantity;
-}
-
 function skuKey(value: string): string {
   return value.trim().toUpperCase();
 }
 
-function newProductMultiplierForRank(storeName: string, rank: number): number {
-  const rule = NEW_PRODUCT_RULES[storeName]?.find((item) => rank > 0 && rank <= item.limit);
-  return rule?.multiplier ?? 1;
-}
-
-function aicomDirectTargetQuantity(rank: number, rawMonthlySales: number): { targetQuantity: number; message: string } | null {
-  if (rank <= 0 || rank > 15) return null;
-  if (rawMonthlySales <= 3) {
-    return {
-      targetQuantity: 0,
-      message: `新品预测：第 ${rank} 新，原始销量 ${rawMonthlySales}，未超过 3，暂不补订`,
-    };
-  }
-  if (rawMonthlySales <= 5) {
-    return {
-      targetQuantity: 40,
-      message: `新品预测：第 ${rank} 新，原始销量 ${rawMonthlySales}，目标补货 40 个`,
-    };
-  }
-  if (rawMonthlySales <= 8) {
-    return {
-      targetQuantity: 50,
-      message: `新品预测：第 ${rank} 新，原始销量 ${rawMonthlySales}，目标补货 50 个`,
-    };
-  }
-  return {
-    targetQuantity: 60,
-    message: `新品预测：第 ${rank} 新，原始销量 ${rawMonthlySales}，目标补货 60 个`,
-  };
-}
-
-function forecastMonthlySales(storeName: string, rank: number, rawMonthlySales: number): { monthlySales: number; message: string } {
-  if (storeName === 'Aicom' && rank > 0 && rank <= 15) {
-    return { monthlySales: rawMonthlySales, message: '' };
-  }
-
-  const multiplier = newProductMultiplierForRank(storeName, rank);
-  if (multiplier > 1 && rawMonthlySales > 0) {
-    return {
-      monthlySales: rawMonthlySales * multiplier,
-      message: `新品预测：第 ${rank} 新，原始销量 ${rawMonthlySales}，按 ${multiplier} 倍预测`,
-    };
-  }
-  return { monthlySales: rawMonthlySales, message: '' };
-}
-
 function buildNewProductRankMap(storeName: string, rows: TakealotInventoryRow[]): Map<string, number> {
-  if (!NEW_PRODUCT_RULES[storeName]) return new Map();
+  if (!newProductRulesForStore(storeName).length) return new Map();
   const sortedSkus = rows
     .map((row) => row.sku.trim())
     .filter(Boolean)
@@ -187,6 +120,7 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
   const [salesRows, setSalesRows] = useState<PurchaseRow[]>([]);
   const [fileName, setFileName] = useState('');
   const [selectedStore, setSelectedStore] = useState('');
+  const [hasSynced, setHasSynced] = useState(false);
   const [inventoryRows, setInventoryRows] = useState<TakealotInventoryRow[]>([]);
   const [purchasePool, setPurchasePool] = useState<SalesSuggestionRow[]>(loadStoredPurchasePool);
   const [syncMessage, setSyncMessage] = useState('');
@@ -216,6 +150,8 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
     const file = event.target.files?.[0];
     if (!file) return;
     const rows = await parseSalesFile(file);
+    setSuggestedQuantityOverrides({});
+    setSuggestedQuantityDrafts({});
     setSalesRows(rows);
     setFileName(file.name);
     event.target.value = '';
@@ -230,6 +166,10 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
       setIsSyncingTakealot(true);
       setSyncMessage(`正在同步 ${selectedStore} Takealot 库存...`);
       const rows = await fetchTakealotInventory(selectedStore, []);
+      setSuggestedQuantityOverrides({});
+      setSuggestedQuantityDrafts({});
+      setFileName('');
+      setHasSynced(true);
       setInventoryRows(rows);
       setSalesRows([]);
       setSyncMessage(`已同步 ${rows.length} 条 ${selectedStore} Takealot 库存。`);
@@ -277,7 +217,7 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
         }
         continue;
       }
-      if (!isInventoryRecord(record)) continue;
+      if (record.poolStatus === 'haichuan_warehouse') continue;
       if (!isInTransitStatus(record.status)) continue;
       const normalized = withPurchaseTotals(record);
       const key = skuKey(normalized.sku);
@@ -294,17 +234,9 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
       const inTransitQuantity = inTransitBySku.get(skuKey(row.sku)) ?? row.inTransitQuantity;
       const pendingPoolQuantity = pendingPoolBySku.get(skuKey(row.sku)) ?? row.pendingPoolQuantity ?? 0;
       const haichuanStockQuantity = haichuanStockBySku.get(skuKey(row.sku)) ?? 0;
-      const rawAutoSuggestedQuantity = Math.max(round(
-        targetQuantity
-        - row.localStockQuantity
-        - row.takealotStockQuantity
-        - row.stockOnWayQuantity
-        - inTransitQuantity
-        - pendingPoolQuantity
-        - haichuanStockQuantity,
-        2,
-      ), 0);
-      const autoSuggestedQuantity = applySuggestedQuantityMinimum(row.monthlySales, rawAutoSuggestedQuantity);
+      const autoSuggestedQuantity = suggestedPurchase(row.monthlySales, targetQuantity, {
+        ...row, inTransitQuantity, pendingPoolQuantity, haichuanStockQuantity,
+      });
       const override = suggestedQuantityOverrides[row.rowId];
       const suggestedQuantity = override ?? autoSuggestedQuantity;
       const ratio = row.suggestedQuantity > 0 ? suggestedQuantity / row.suggestedQuantity : 0;
@@ -321,14 +253,14 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
       };
     };
 
-    if (inventoryRows.length === 0 && salesRows.length === 0 && savedSuggestions.length > 0) {
+    if (!hasSynced && !fileName && savedSuggestions.length > 0) {
       const rows = selectedStore
         ? savedSuggestions.filter((row) => canonicalStoreName(row.shopName) === selectedStore)
         : savedSuggestions;
       return sortSuggestionRows(rows.map(applySavedOverride));
     }
 
-    const sourceRows = inventoryRows.length > 0
+    const sourceRows = !fileName && inventoryRows.length > 0
       ? inventoryRows.map((row, index) => ({
         rowId: `takealot-${row.shopName}-${row.sku || index}`,
         sku: row.sku,
@@ -352,10 +284,10 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
       const key = skuKey(row.sku);
       const skuItem = skuMap.get(key);
       const inventory = row.inventory ?? inventoryMap.get(key);
-      const isNotBuyable = inventory?.availabilityStatus === 'not_buyable';
+      const isNotBuyable = !fileName && inventory?.availabilityStatus === 'not_buyable';
       const rawMonthlySales = isNotBuyable
         ? inventory?.historicalMonthlySales ?? 0
-        : inventory?.apiSalesQuantity ?? row.purchaseQuantity ?? 0;
+        : row.purchaseQuantity ?? 0;
       const newProductRank = newProductRankMap.get(key) ?? 0;
       const forecast = isNotBuyable
         ? { monthlySales: rawMonthlySales, message: inventory?.historicalSalesMessage ?? '' }
@@ -371,17 +303,9 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
       const directTarget = !isNotBuyable && selectedStore === 'Aicom' ? aicomDirectTargetQuantity(newProductRank, rawMonthlySales) : null;
       const clearance = isClearanceProduct(skuItems, row.shopName || selectedStore, row.sku);
       const targetQuantity = clearance ? 0 : directTarget?.targetQuantity ?? calculatedTargetQuantity;
-      const rawAutoSuggestedQuantity = Math.max(round(
-        targetQuantity
-        - localStockQuantity
-        - takealotStockQuantity
-        - stockOnWayQuantity
-        - inTransitQuantity
-        - pendingPoolQuantity
-        - haichuanStockQuantity,
-        2,
-      ), 0);
-      const autoSuggestedQuantity = applySuggestedQuantityMinimum(monthlySales, rawAutoSuggestedQuantity);
+      const autoSuggestedQuantity = suggestedPurchase(monthlySales, targetQuantity, {
+        localStockQuantity, takealotStockQuantity, stockOnWayQuantity, inTransitQuantity, pendingPoolQuantity, haichuanStockQuantity,
+      });
       const suggestedQuantity = clearance ? 0 : suggestedQuantityOverrides[row.rowId] ?? autoSuggestedQuantity;
       const estimatedCartons =
         skuItem && skuItem.unitsPerCarton > 0 ? round(suggestedQuantity / skuItem.unitsPerCarton, 2) : null;
@@ -426,7 +350,7 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
         messages,
       };
     }));
-  }, [haichuanWarehouseLots, inventoryRows, purchaseRecords, salesRows, savedSuggestions, selectedStore, skuItems, suggestedQuantityOverrides]);
+  }, [fileName, hasSynced, haichuanWarehouseLots, inventoryRows, purchaseRecords, salesRows, savedSuggestions, selectedStore, skuItems, suggestedQuantityOverrides]);
 
   const poolSummary = useMemo(() => {
     return {
@@ -554,7 +478,7 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
         <div className="export-actions">
           <label className="file-button">
             上传月销量
-            <input type="file" accept=".xlsx,.xls,.csv" onChange={handleFileChange} />
+            <input disabled={isSyncingTakealot} type="file" accept=".xlsx,.xls,.csv" onChange={handleFileChange} />
           </label>
           <button type="button" onClick={addCurrentStoreToPool} disabled={!canEditData || validSuggestionRows(suggestions).length === 0}>
             加入本轮采购池
@@ -571,8 +495,10 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
       <div className="suggestion-controls">
         <label>
           店铺
-          <select value={selectedStore} onChange={(event) => {
+          <select disabled={isSyncingTakealot} value={selectedStore} onChange={(event) => {
             setSelectedStore(event.target.value);
+            setHasSynced(false);
+            setSyncMessage('');
             setInventoryRows([]);
           }}>
             <option value="">全部店铺</option>
@@ -580,7 +506,7 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
           </select>
         </label>
         <button type="button" onClick={() => void syncTakealotInventory()} disabled={!selectedStore || isSyncingTakealot}>同步 Takealot 库存</button>
-        <span>{fileName ? `当前文件：${fileName}` : stockMonthsRuleDescription()}</span>
+        <span>{stockMonthsRuleDescription()} · {fileName ? `当前文件：${fileName}` : hasSynced ? `本次同步：${selectedStore}` : '已保存销量重新计算'}</span>
       </div>
       {syncMessage && <div className="inline-notice">{syncMessage}</div>}
 

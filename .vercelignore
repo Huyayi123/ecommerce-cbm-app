@@ -5,7 +5,8 @@ dist
 .git
 sql
 docs
-scripts
+scripts/*
+!scripts/test-stock-months.mjs
 *.patch
 *.rej
 *.log
