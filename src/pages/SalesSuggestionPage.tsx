@@ -5,7 +5,8 @@ import type { HaichuanWarehouseLot, PurchaseRecord, PurchaseRow, SalesSuggestion
 import { parseSalesFile } from '../utils/fileParsers';
 import { round } from '../utils/number';
 import { effectivePurchaseQuantity, isInventoryRecord, withPurchaseTotals } from '../utils/purchaseRecords';
-import { stockMonthsForMonthlySales, stockMonthsRuleDescription } from '../utils/stockMonths';
+import { purchaseTarget, savedPurchaseTarget } from '../utils/purchaseTarget.js';
+import { stockMonthsRuleDescription } from '../utils/stockMonths';
 import { useSeasonalSales } from '../utils/seasonalSales';
 import { fetchTakealotInventory, type TakealotInventoryRow } from '../utils/takealot';
 
@@ -289,11 +290,12 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
 
     const applySavedOverride = (row: SalesSuggestionRow): SalesSuggestionRow => {
       if (isClearanceProduct(skuItems, row.shopName, row.sku)) return { ...row, targetQuantity: 0, suggestedQuantity: 0, estimatedCartons: 0, estimatedCbm: 0, messages: ['清仓不补货'] };
+      const { stockMonths, targetQuantity } = savedPurchaseTarget(row);
       const inTransitQuantity = inTransitBySku.get(skuKey(row.sku)) ?? row.inTransitQuantity;
       const pendingPoolQuantity = pendingPoolBySku.get(skuKey(row.sku)) ?? row.pendingPoolQuantity ?? 0;
       const haichuanStockQuantity = haichuanStockBySku.get(skuKey(row.sku)) ?? 0;
       const rawAutoSuggestedQuantity = Math.max(round(
-        row.targetQuantity
+        targetQuantity
         - row.localStockQuantity
         - row.takealotStockQuantity
         - row.stockOnWayQuantity
@@ -308,6 +310,8 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
       const ratio = row.suggestedQuantity > 0 ? suggestedQuantity / row.suggestedQuantity : 0;
       return {
         ...row,
+        stockMonths,
+        targetQuantity,
         inTransitQuantity,
         pendingPoolQuantity,
         haichuanStockQuantity,
@@ -357,9 +361,7 @@ export function SalesSuggestionPage({ skuItems, purchaseRecords, haichuanWarehou
         ? { monthlySales: rawMonthlySales, message: inventory?.historicalSalesMessage ?? '' }
         : forecastMonthlySales(selectedStore, newProductRank, rawMonthlySales);
       const monthlySales = forecast.monthlySales;
-      const targetSalesBasis = monthlySales * 0.5;
-      const stockMonths = stockMonthsForMonthlySales(targetSalesBasis);
-      const calculatedTargetQuantity = round(targetSalesBasis * stockMonths, 2);
+      const { stockMonths, targetQuantity: calculatedTargetQuantity } = purchaseTarget(monthlySales);
       const localStockQuantity = inventory?.localStockQuantity ?? 0;
       const takealotStockQuantity = inventory?.takealotStockQuantity ?? 0;
       const stockOnWayQuantity = inventory?.stockOnWayQuantity ?? 0;

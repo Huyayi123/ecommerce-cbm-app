@@ -1,3 +1,4 @@
+import { purchaseTarget, stockMonthsForMonthlySales } from '../../src/utils/purchaseTarget.js';
 import { availabilityStatusFor, enrichOffersWithHistoricalSales } from '../_lib/takealotHistoricalSales.js';
 
 const DEFAULT_SYNC_STORES = ['Bestby', 'Aicom', 'Arfast'];
@@ -84,43 +85,6 @@ function shanghaiMonthAndDay(orderDate) {
     month: Number(parts.find((part) => part.type === 'month')?.value ?? 0),
     day: Number(parts.find((part) => part.type === 'day')?.value ?? 0),
   };
-}
-
-function stockMonthsForMonthlySales(monthlySales, orderDate = new Date()) {
-  const { month, day } = shanghaiMonthAndDay(orderDate);
-
-  if (month === 7 || month === 9) {
-    if (monthlySales > 100) return 7;
-    if (monthlySales >= 80) return 6;
-    if (monthlySales >= 50) return 5;
-    if (monthlySales >= 20) return 4;
-    if (monthlySales >= 10) return 3;
-    return 2;
-  }
-
-  if (month === 8) {
-    if (monthlySales > 100) return 8;
-    if (monthlySales >= 80) return 7;
-    if (monthlySales >= 20) return 6;
-    if (monthlySales >= 10) return 4;
-    return 3;
-  }
-
-  if (month === 10) {
-    if (day <= 15) return monthlySales >= 50 ? 5 : 4.5;
-    return monthlySales >= 50 ? 4 : 3.5;
-  }
-
-  if (month === 11) {
-    if (day <= 15) return monthlySales >= 50 ? 4 : 3.5;
-    if (monthlySales > 50) return 4;
-    if (monthlySales >= 20) return 3;
-    return 2;
-  }
-
-  if (monthlySales > 50) return 4;
-  if (monthlySales >= 20) return 3;
-  return 2;
 }
 
 function newProductRulesForStore(storeName) {
@@ -469,14 +433,13 @@ async function buildStoreSuggestions(storeName) {
       ? { monthlySales: rawMonthlySales, message: String(row.__historicalSalesMessage || '') }
       : forecastMonthlySales(storeName, newProductRank, rawMonthlySales);
     const monthlySales = forecast.monthlySales;
-    const stockMonths = stockMonthsForMonthlySales(monthlySales);
+    const { stockMonths, targetQuantity: calculatedTargetQuantity } = purchaseTarget(monthlySales);
     const localStockQuantity = sumQuantityAvailable(row.leadtime_stock ?? row.quantity_available) + LOCAL_STOCK_BUFFER;
     const takealotStockQuantity = row.stock_at_takealot_total === undefined ? sumQuantityAvailable(row.stock_at_takealot) : numberValue(row.stock_at_takealot_total);
     const stockOnWayQuantity = row.total_stock_on_way === undefined ? sumQuantityAvailable(row.stock_on_way) : numberValue(row.total_stock_on_way);
     const inTransitQuantity = inTransitMap.get(key) ?? 0;
     const pendingPoolQuantity = pendingPoolMap.get(key) ?? 0;
     const haichuanStockQuantity = haichuanStockMap.get(key) ?? 0;
-    const calculatedTargetQuantity = round(monthlySales * stockMonths, 2);
     const directTarget = !isNotBuyable && storeName === 'Aicom' ? aicomDirectTargetQuantity(newProductRank, rawMonthlySales) : null;
     const targetQuantity = directTarget?.targetQuantity ?? calculatedTargetQuantity;
     const rawSuggestedQuantity = Math.max(round(targetQuantity - localStockQuantity - takealotStockQuantity - stockOnWayQuantity - inTransitQuantity - pendingPoolQuantity - haichuanStockQuantity, 2), 0);
