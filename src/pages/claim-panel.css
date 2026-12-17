@@ -1,0 +1,8 @@
+.hc-claims { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+.hc-claims article, .hc-claims fieldset { border:1px solid #dbe4ec; border-radius:10px; padding:14px; min-width:0; display:grid; gap:8px; overflow-wrap:anywhere; }
+.hc-claims article { background:white; color:#42556b; font-size:14px; }
+.hc-claims strong { font-size:17px; color:#102b48; }
+.hc-claims .hc-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; }
+.hc-claims input, .hc-claims select { max-width:100%; width:auto; min-width:0; }
+.hc-claims summary { cursor:pointer; color:#1265a2; }
+.hc-claims [role=alert] { color:#bb2121; }

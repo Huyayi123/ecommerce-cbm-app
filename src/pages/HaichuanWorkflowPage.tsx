@@ -1,3 +1,7 @@
+import { TemporaryReceipt } from './TemporaryReceipt';
+import { ClaimPanel } from './ClaimPanel';
+import { temporary } from '../utils/provisional';
+import { autoClaimReceipts } from '../utils/haichuanStorage';
 import { BarcodeScanControl } from '../components/BarcodeScanControl';
 import { filterByBarcodeSku } from '../utils/barcodeMatching';
 import { RefreshAllAlibabaLogistics } from '../components/RefreshAllAlibabaLogistics';
@@ -113,7 +117,7 @@ export function HaichuanWorkflowPage({
   const logistics = useAlibabaLogistics(profile);
   const inboundLogistics = (recordId: string) => <PurchaseLogisticsBadge buyer="" link={logistics.links[recordId]} summary={logistics.summaries[recordId]} approvedAccount={logistics.access[recordId]?.account_code} unavailable={Boolean(logistics.error)} loading={logistics.loading} />;
   const isLogistics = profile.role === 'logistics';
-  const [tab, setTab] = useState(isLogistics ? 'scan' : 'warehouse');
+  const [tab, setTab] = useState(new URLSearchParams(location.search).has('hcPhoto') ? 'claims' : isLogistics ? 'scan' : 'warehouse');
   const [search, setSearch] = useState('');
   const [message, setMessage] = useState('');
   const [busyKey, setBusyKey] = useState('');
@@ -134,17 +138,30 @@ export function HaichuanWorkflowPage({
   const [deleteLot, setDeleteLot] = useState<HaichuanWarehouseLot | null>(null);
 
   const [scanMode, setScanMode] = useState<'inbound' | 'warehouse'>('inbound');
+  const [ambiguous, setAmbiguous] = useState<string[]>([]);
   const [scanSku, setScanSku] = useState('');
   const pendingInbound = useMemo(() => data.inboundItems.filter((item) => item.status === 'pending_receipt' && includesSearch([
     item.sku, item.productName, item.englishName, item.internalCode, item.purchaseNote,
     ...item.productDetails.flatMap((detail) => [detail.sku, detail.productName, detail.englishName, detail.internalCode]),
   ], search)), [data.inboundItems, search]);
-  const scannedInbound = filterByBarcodeSku(pendingInbound, scanSku);
+  const scannedInbound = filterByBarcodeSku(data.inboundItems.filter(i => i.status === 'pending_receipt'), scanSku);
+  const receipts = data.receipts ?? [];
+  const openReceipts = receipts.filter(r => !r.claimed_at);
+  const sameCode = receipts.filter(r => r.barcode === scanSku);
+  const unresolved = (item: HaichuanData['inboundItems'][number]) => openReceipts.some(r =>
+    r.inbound_id === item.id || filterByBarcodeSku([item], r.barcode).length > 0);
+  async function refreshClaims() {
+    if (!isLogistics) {
+      try { await autoClaimReceipts(); }
+      catch (e) { setMessage('自动匹配失败，请人工核对。' + formatErrorMessage(e)); }
+    }
+    await onRefresh();
+  }
   const visibleLots = useMemo(() => data.warehouseLots.filter((lot) => lot.remainingCartonCount > 0 && includesSearch([
     lot.sku, lot.productName, lot.englishName, lot.internalCode,
     ...lot.productDetails.flatMap((detail) => [detail.sku, detail.productName, detail.englishName, detail.internalCode]),
   ], search)), [data.warehouseLots, search]);
-  const availableWarehouseLots = data.warehouseLots;
+  const availableWarehouseLots = useMemo(() => data.warehouseLots.filter(lot => lot.remainingCartonCount > 0), [data.warehouseLots]);
   const scannedLots = filterByBarcodeSku(availableWarehouseLots, scanSku);
   const selectableScannedLots = selectableHaichuanWarehouseLots(scannedLots);
   const allScannedLotsSelected = selectableScannedLots.length > 0 && selectableScannedLots.every((lot) => selectedLots[lot.id] !== undefined);
@@ -197,6 +214,11 @@ export function HaichuanWorkflowPage({
   }
 
   async function confirmReceipt(itemId: string, receiptType: HaichuanReceiptType) {
+    const inbound = data.inboundItems.find(i => i.id === itemId);
+    if (inbound && unresolved(inbound)) {
+      setMessage('该商品有未认领暂收记录，请先由我方核对认领，避免重复入仓。');
+      return;
+    }
     const value = Math.trunc(Number(receiptDrafts[itemId]) || 0);
     if (value <= 0) {
       setMessage('本次入库件数必须大于 0。');
@@ -273,6 +295,7 @@ export function HaichuanWorkflowPage({
     setScanSku(sku);
     if (scanMode !== 'warehouse') return;
     const matches = selectableHaichuanWarehouseLots(filterByBarcodeSku(availableWarehouseLots, sku));
+    if (matches.length !== 1) setAmbiguous(old => [...new Set([...old, sku])]);
     if (matches.length !== 1) {
       setMessage(matches.length ? '同码多批次，请按批次登记剩货。' : '没有匹配的可用库存，本次未登记。');
       return;
@@ -289,8 +312,16 @@ export function HaichuanWorkflowPage({
   }, [availableWarehouseLots, busyKey, scanMode, selectedLots]);
 
   const plan = useMemo(() => planHaichuanLoading(availableWarehouseLots, selectedLots), [availableWarehouseLots, selectedLots]);
-  const summary = '全仓可用 ' + plan.total + ' 件 · 剩货 ' + plan.left + ' 件 · 申报装柜 ' + (plan.total - plan.left) + ' 件 / ' + valueText(plan.quantity) + ' 个 / ' + valueText(plan.cbm, 4) + ' CBM';
+  const unknown = plan.rows.reduce((n,row) => n + (temporary(row.lot.id) ? row.requestedCartonCount : 0),0);
+  const summary = '全仓可用 ' + plan.total + ' 件 · 剩货 ' + plan.left + ' 件 · 申报装柜 ' + (plan.total - plan.left) + ' 件 / ' + valueText(plan.quantity) + ' 个 / ' + valueText(plan.cbm, 4) + ' CBM' + (unknown ? '（含待认领 ' + unknown + ' 件，产品数量及立方仅计已知货物）' : '');
+  const unresolvedCodes = ambiguous;
   const loadingPreview = <>
+    {unresolvedCodes.map(code => <div className="inline-error" key={code}>{code} 请核对剩货，未匹配时请先核查库存。
+      <button type="button" onClick={() => { setScanSku(code); setScanMode('warehouse'); setTab('scan'); }}>核对批次</button>
+      <button type="button" disabled={!filterByBarcodeSku(availableWarehouseLots,code).some(l => selectedLots[l.id])}
+        onClick={() => setAmbiguous(old => old.filter(x => x !== code))}>已核对该条码全部剩货</button>
+      <button type="button" onClick={() => setAmbiguous(old => old.filter(x => x !== code))}>撤销本次扫码</button>
+    </div>)}
     <p className="form-hint">只登记剩货，未登记的可用批次全部装柜。搜索不影响提交范围，冻结批次不参与。</p>
     {plan.error ? <div className="inline-error">{plan.error}<button type="button" onClick={() => setSelectedLots({})}>清空剩货重新登记</button></div> :
       <details><summary>{summary} · 核对明细</summary>
@@ -299,7 +330,7 @@ export function HaichuanWorkflowPage({
           {left > 0 && <button type="button" disabled={Boolean(busyKey)} onClick={() => toggleLot(lot, false)}>撤销剩货</button>}
         </p>)}
       </details>}
-    <button className="primary" type="button" disabled={Boolean(busyKey || plan.error) || !plan.items.length} onClick={() => void submitLoading()}>
+    <button className="primary" type="button" disabled={Boolean(busyKey || plan.error) || !plan.items.length || !!unresolvedCodes.length} onClick={() => void submitLoading()}>
       {busyKey === 'submit-loading' ? '正在提交...' : plan.left ? '提交装柜审核' : '无剩货，全部装柜'}
     </button>
   </>;
@@ -325,6 +356,7 @@ export function HaichuanWorkflowPage({
     if (!saved) return;
     setScanSku('');
     setSelectedLots({});
+    setAmbiguous([]);
     setBatchNote('');
   }
 
@@ -356,7 +388,7 @@ export function HaichuanWorkflowPage({
       approve,
       rejectionReason,
       items,
-    }), approve ? '审核确认成功，装柜记录已进入海运在途。' : '批次已退回，冻结库存已释放。');
+    }), approve ? '装柜审核通过，未认领货物将在认领后补入在途。' : '批次已退回，冻结库存已释放。');
     setRejectionReason('');
   }
 
@@ -415,14 +447,14 @@ export function HaichuanWorkflowPage({
     const rows = visibleLots.flatMap((lot) => {
       const mainRow = {
         ...productExportValues(mainProductDetail(lot.productDetails), lot),
-        采购总数量: lot.initialProductQuantity,
+        采购总数量: temporary(lot.id) ? '待补' : lot.initialProductQuantity,
         入仓总件数: lot.initialCartonCount,
         剩余件数: lot.remainingCartonCount,
         冻结件数: lot.reservedCartonCount,
-        每箱数量: lot.declaredUnitsPerCarton,
-        尾箱数量: lot.declaredTailQuantity,
-        剩余数量: lot.remainingProductQuantity,
-        '剩余 CBM': lot.remainingCbm,
+        每箱数量: temporary(lot.id) ? '待补' : lot.declaredUnitsPerCarton,
+        尾箱数量: temporary(lot.id) ? '待补' : lot.declaredTailQuantity,
+        剩余数量: temporary(lot.id) ? '待补' : lot.remainingProductQuantity,
+        '剩余 CBM': temporary(lot.id) ? '待补' : lot.remainingCbm,
         状态: lot.hasPackingVariance ? '包装件数有差异' : warehouseStatusLabel(lot),
       };
       const mixedRows = mixedProductDetails(lot.productDetails).map((detail) => ({
@@ -451,10 +483,10 @@ export function HaichuanWorkflowPage({
         ...productExportValues(mainProductDetail(item.productDetails), fallback),
         申报装柜件数: item.requestedCartonCount,
         最终装柜件数: draft.cartons,
-        系统数量: item.suggestedProductQuantity,
-        最终装柜数量: draft.quantity,
-        '系统 CBM': item.suggestedCbm,
-        '最终 CBM': draft.cbm,
+        系统数量: temporary(item.id) ? '待补' : item.suggestedProductQuantity,
+        最终装柜数量: temporary(item.id) ? '待补' : draft.quantity,
+        '系统 CBM': temporary(item.id) ? '待补' : item.suggestedCbm,
+        '最终 CBM': temporary(item.id) ? '待补' : draft.cbm,
         备注: draft.note,
       };
       const mixedRows = mixedProductDetails(item.productDetails).map((detail) => ({
@@ -480,8 +512,8 @@ export function HaichuanWorkflowPage({
         ...productExportValues(mainProductDetail(item.productDetails), fallback),
         装柜日期: batch.containerDate,
         最终装柜件数: item.approvedCartonCount ?? item.requestedCartonCount,
-        最终装柜数量: item.approvedProductQuantity ?? item.suggestedProductQuantity,
-        '最终 CBM': item.approvedCbm ?? item.suggestedCbm,
+        最终装柜数量: temporary(item.id) ? '待补' : item.approvedProductQuantity ?? item.suggestedProductQuantity,
+        '最终 CBM': temporary(item.id) ? '待补' : item.approvedCbm ?? item.suggestedCbm,
         状态: loadingStatusLabel(batch.status),
         确认时间: batch.reviewedAt ? new Date(batch.reviewedAt).toLocaleString() : '-',
         备注: item.note || batch.note || '-',
@@ -501,6 +533,11 @@ export function HaichuanWorkflowPage({
     runExport(() => exportHaichuanTable(rows, '海川已装柜'), `已导出已装柜产品 ${rows.length} 行。`);
   }
 
+  const reviewTotals = (activeBatch?.items ?? []).reduce((sum,item) => {
+    const cartons = reviewDrafts[item.id]?.cartons ?? item.requestedCartonCount;
+    sum[temporary(item.id) ? 'unknown' : 'known'] += cartons;
+    return sum;
+  }, {unknown:0, known:0});
   const tabs = isLogistics
     ? [['scan', '扫码'], ['inbound', '待入仓'], ['warehouse', '仓库存货'], ['loaded', '已装柜']] as const
     : [['warehouse', '海川仓库库存'], ['review', '海川装柜审核'], ['loaded', '已装柜'], ['binding', '物流商绑定']] as const;
@@ -517,14 +554,20 @@ export function HaichuanWorkflowPage({
           {!isLogistics && tab === 'warehouse' && <button type="button" disabled={visibleLots.length === 0} onClick={exportWarehouse}>导出 Excel</button>}
           {!isLogistics && tab === 'review' && <button type="button" disabled={!activeBatch || activeBatch.items.length === 0} onClick={exportReviewBatch}>导出当前批次</button>}
           {!isLogistics && tab === 'loaded' && <button type="button" disabled={loadedProducts.length === 0} onClick={exportLoaded}>导出 Excel</button>}
-          <button type="button" onClick={() => void onRefresh()} disabled={Boolean(busyKey)}>刷新</button>
+          <button type="button" onClick={() => void (tab === 'claims' ? refreshClaims() : onRefresh()).catch(e => setMessage(formatErrorMessage(e)))} disabled={Boolean(busyKey)}>刷新</button>
         </div>
       </div>
       <div className={isLogistics ? "tabs handheld-workflow-tabs" : "tabs"}>
+        <button type="button" className={tab === 'claims' ? 'active' : ''} disabled={!!busyKey} onClick={() => {
+          setMessage('');
+          setTab('claims');
+          void refreshClaims().catch(err => setMessage(formatErrorMessage(err)));
+        }}>待认领货物（{openReceipts.length}）</button>
         {tabs.map(([key, title]) => <button key={key} type="button" className={tab === key ? 'active' : ''} onClick={() => { setTab(key); setScanSku(''); setSearch(''); }}>{title}</button>)}
       </div>
       {message && <div className="inline-notice">{message}</div>}
 
+      {tab === 'claims' && <ClaimPanel receipts={receipts} allocations={data.allocations ?? []} data={data} isLogistics={isLogistics} onRefresh={refreshClaims} />}
       {(tab === 'inbound' || tab === 'warehouse') && (
         <div className="search-bar"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索 SKU、产品名称、英文名称、内部编号" /></div>
       )}
@@ -543,6 +586,13 @@ export function HaichuanWorkflowPage({
             onClear={() => setScanSku('')}
           />
 
+          {scanSku && scanMode === 'inbound' && scannedInbound.length === 0 &&
+            <TemporaryReceipt barcode={scanSku} key={scanSku} existing={sameCode.length} onSaved={async () => {
+              await onRefresh();
+              setScanSku('');
+              setMessage('暂收成功，已进入仓库及待认领列表。');
+            }} />}
+          {scanSku && scanMode === 'inbound' && scannedInbound.some(unresolved) && <p role="alert">已有同码暂收记录，请我方先核对认领。</p>}
           {scanSku && scanMode === 'inbound' && scannedInbound.length > 0 && <div className="barcode-workbench-results">
             {scannedInbound.map((item, index) => {
               const mainDetail = mainProductDetail(item.productDetails);
@@ -571,7 +621,7 @@ export function HaichuanWorkflowPage({
                 const mainDetail = mainProductDetail(lot.productDetails);
                 return <article className={`mobile-record-card barcode-workbench-card barcode-match-card${checked ? ' selected' : ''}`} key={lot.id}>
                   <div className="mobile-record-heading"><div><strong>{mainDetail?.productName || lot.productName || '-'}</strong><span>SKU：{mainDetail?.sku || lot.sku || '-'}</span><span>内部编码：{mainDetail?.internalCode || lot.internalCode || '-'}</span></div><div className="mobile-scan-badges"><span className="mobile-status-chip">{lot.hasPackingVariance ? '包装件数有差异' : warehouseStatusLabel(lot)}</span></div></div>
-                  <dl className="mobile-record-metrics"><div><dt>采购总数量</dt><dd>{valueText(lot.initialProductQuantity)}</dd></div><div><dt>入仓件数</dt><dd>{lot.initialCartonCount}</dd></div><div><dt>剩余件数</dt><dd>{lot.remainingCartonCount}</dd></div><div><dt>冻结件数</dt><dd>{lot.reservedCartonCount}</dd></div><div><dt>剩余数量</dt><dd>{valueText(lot.remainingProductQuantity)}</dd></div><div><dt>剩余 CBM</dt><dd>{valueText(lot.remainingCbm)}</dd></div></dl>
+                  <dl className="mobile-record-metrics"><div><dt>采购总数量</dt><dd>{temporary(lot.id) ? '待补' : valueText(lot.initialProductQuantity)}</dd></div><div><dt>入仓件数</dt><dd>{lot.initialCartonCount}</dd></div><div><dt>剩余件数</dt><dd>{lot.remainingCartonCount}</dd></div><div><dt>冻结件数</dt><dd>{lot.reservedCartonCount}</dd></div><div><dt>剩余数量</dt><dd>{temporary(lot.id) ? '待补' : valueText(lot.remainingProductQuantity)}</dd></div><div><dt>剩余 CBM</dt><dd>{temporary(lot.id) ? '待补' : valueText(lot.remainingCbm)}</dd></div></dl>
                   {mixedProductDetails(lot.productDetails).length > 0 && <div className="mobile-record-note">{mixedProductDetails(lot.productDetails).map((detail) => <span key={detail.id}>{detail.productName || detail.sku}：{mixedNote(detail)}</span>)}</div>}
                   <span>库存批次：{lot.id}</span>
                   <div className="mobile-record-selection"><label className="mobile-checkbox-label"><input type="checkbox" checked={checked} disabled={available <= 0 || lot.reservedCartonCount > 0 || Boolean(busyKey)} onChange={(event) => toggleLot(lot, event.target.checked)} />登记剩货</label><label>剩货件数<input type="number" min={lot.productDetails.length > 1 ? available : 1} max={available} step="1" disabled={!checked || Boolean(busyKey) || lot.productDetails.length > 1} value={checked ? selectedLots[lot.id] : 0} title={lot.productDetails.length > 1 ? '混装库存需整批留仓，避免拆散同一混装箱内商品' : ''} onChange={(event) => setSelectedLots((current) => ({ ...current, [lot.id]: Number(event.target.value) }))} /></label></div>
@@ -590,7 +640,7 @@ export function HaichuanWorkflowPage({
 
       {tab === 'inbound' && isLogistics && <>
         <div className="handheld-receipt-list">
-          {scannedInbound.map((item) => {
+          {pendingInbound.map((item) => {
             const mainDetail = mainProductDetail(item.productDetails);
             const remainingCartons = Math.max(0, item.declaredTotalCartonCount - item.actualReceivedCartonCount);
             return <article className="mobile-record-card" key={item.id}>
@@ -625,13 +675,13 @@ export function HaichuanWorkflowPage({
               </div>
             </article>;
           })}
-          {scannedInbound.length === 0 && <div className="mobile-empty-state">暂无待入仓记录</div>}
+          {pendingInbound.length === 0 && <div className="mobile-empty-state">暂无待入仓记录</div>}
         </div>
         <div className="table-wrap haichuan-table-wrap handheld-desktop-receipts">
           <table className="haichuan-table">
             <thead><tr><th className="haichuan-pin haichuan-pin-product">{labels.productName}</th><th className="haichuan-pin haichuan-pin-english">英文名称</th><th className="haichuan-pin haichuan-pin-code">{labels.internalCode}</th><th className="haichuan-pin haichuan-pin-sku">{labels.sku}</th><th>{labels.purchaseTotalQuantity}</th><th>申报总件数</th><th>已入库件数</th><th>参考剩余件数</th><th>{labels.unitsPerCarton}</th><th>{labels.tailQuantity}</th><th>{labels.totalCbm}</th><th>采购备注</th><th>本次入库件数</th><th>海川备注</th><th>{labels.status}</th><th>{labels.actions}</th>{alibabaLogisticsEnabled && <th>1688物流状态</th>}</tr></thead>
             <tbody>
-              {scannedInbound.map((item) => {
+              {pendingInbound.map((item) => {
                 const mainDetail = mainProductDetail(item.productDetails);
                 return <Fragment key={item.id}>
                   <tr>
@@ -650,7 +700,7 @@ export function HaichuanWorkflowPage({
                   </tr>)}
                 </Fragment>;
               })}
-              {scannedInbound.length === 0 && <tr><td colSpan={alibabaLogisticsEnabled ? 17 : 16}>暂无待入仓记录</td></tr>}
+              {pendingInbound.length === 0 && <tr><td colSpan={alibabaLogisticsEnabled ? 17 : 16}>暂无待入仓记录</td></tr>}
             </tbody>
           </table>
         </div>
@@ -679,11 +729,11 @@ export function HaichuanWorkflowPage({
                       <tr>
                         {isLogistics && <td><input type="checkbox" checked={checked} disabled={available <= 0 || lot.reservedCartonCount > 0 || Boolean(busyKey)} onChange={(event) => toggleLot(lot, event.target.checked)} /></td>}
                         {productCells(mainDetail, lot)}
-                        <td>{valueText(lot.initialProductQuantity)}</td><td>{lot.initialCartonCount}</td><td>{lot.remainingCartonCount}</td><td>{lot.reservedCartonCount}</td>
-                        <td>{valueText(lot.declaredUnitsPerCarton)}</td><td>{valueText(lot.declaredTailQuantity)}</td>
-                        <td>{valueText(lot.remainingProductQuantity)}</td><td>{valueText(lot.remainingCbm)}</td>
+                        <td>{temporary(lot.id) ? '待补' : valueText(lot.initialProductQuantity)}</td><td>{lot.initialCartonCount}</td><td>{lot.remainingCartonCount}</td><td>{lot.reservedCartonCount}</td>
+                        <td>{temporary(lot.id) ? '待补' : valueText(lot.declaredUnitsPerCarton)}</td><td>{temporary(lot.id) ? '待补' : valueText(lot.declaredTailQuantity)}</td>
+                        <td>{temporary(lot.id) ? '待补' : valueText(lot.remainingProductQuantity)}</td><td>{temporary(lot.id) ? '待补' : valueText(lot.remainingCbm)}</td>
                         <td>{lot.hasPackingVariance ? '包装件数有差异' : warehouseStatusLabel(lot)}</td>
-                        {isLogistics ? <td><input type="number" min={lot.productDetails.length > 1 ? available : 1} max={available} step="1" disabled={!checked || Boolean(busyKey) || lot.productDetails.length > 1} value={checked ? selectedLots[lot.id] : 0} title={lot.productDetails.length > 1 ? '混装库存需整批留仓，避免拆散同一混装箱内商品' : ''} onChange={(event) => setSelectedLots((current) => ({ ...current, [lot.id]: Number(event.target.value) }))} /></td> : <td className="row-actions"><button type="button" disabled={Boolean(busyKey)} onClick={() => openQuantityDialog(lot)}>修改数量</button><button className="danger" type="button" disabled={Boolean(busyKey)} onClick={() => setDeleteLot(lot)}>删除</button></td>}
+                        {isLogistics ? <td><input type="number" min={lot.productDetails.length > 1 ? available : 1} max={available} step="1" disabled={!checked || Boolean(busyKey) || lot.productDetails.length > 1} value={checked ? selectedLots[lot.id] : 0} title={lot.productDetails.length > 1 ? '混装库存需整批留仓，避免拆散同一混装箱内商品' : ''} onChange={(event) => setSelectedLots((current) => ({ ...current, [lot.id]: Number(event.target.value) }))} /></td> : temporary(lot.id) ? <td>待认领</td> : <td className="row-actions"><button type="button" disabled={Boolean(busyKey)} onClick={() => openQuantityDialog(lot)}>修改数量</button><button className="danger" type="button" disabled={Boolean(busyKey)} onClick={() => setDeleteLot(lot)}>删除</button></td>}
                       </tr>
                       {mixedProductDetails(lot.productDetails).map((detail) => <tr className="mixed-child-row" key={`${lot.id}:${detail.id}`}>
                         {isLogistics && <td />}{productCells(detail, lot)}<td>{valueText(detail.quantity)}</td><td /><td /><td /><td /><td /><td>{valueText(detail.quantity)}</td><td>{valueText(detail.totalCbm)}</td><td>{mixedNote(detail)}</td><td />
@@ -706,6 +756,8 @@ export function HaichuanWorkflowPage({
           </div>
           {activeBatch && (
             <div className="batch-detail">
+              <p>正常 {reviewTotals.known} 件 · 待认领 {reviewTotals.unknown} 件 · 合计 {reviewTotals.known + reviewTotals.unknown} 件</p>
+              {reviewTotals.unknown > 0 && <p className="form-hint">待认领货物仅记录装柜去向，认领后补齐数量、立方和海运在途。</p>}
               <div className="record-form">
                 <label>{labels.containerDate}<input type="date" value={reviewDate} onChange={(event) => setReviewDate(event.target.value)} /></label>
                 <label>审核备注<input value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} /></label>
@@ -718,14 +770,14 @@ export function HaichuanWorkflowPage({
                   const lot = data.warehouseLots.find((candidate) => candidate.id === item.warehouseLotId);
                   const mainDetail = mainProductDetail(item.productDetails);
                   return <Fragment key={item.id}>
-                    <tr>{productCells(mainDetail, { productName: item.productName, internalCode: item.internalCode, sku: item.sku })}<td>{item.requestedCartonCount}</td><td><input type="number" min="0" max={lot?.remainingCartonCount} step="1" value={draft.cartons} onChange={(event) => patchReview(item, 'cartons', event.target.value)} /></td><td>{valueText(item.suggestedProductQuantity)}{item.isEstimated ? '（系统估算）' : ''}</td><td><input type="number" min="0" value={draft.quantity} onChange={(event) => patchReview(item, 'quantity', event.target.value)} /></td><td>{valueText(item.suggestedCbm)}</td><td><input type="number" min="0" step="0.0001" value={draft.cbm} onChange={(event) => patchReview(item, 'cbm', event.target.value)} /></td><td><input value={draft.note} onChange={(event) => patchReview(item, 'note', event.target.value)} /></td></tr>
+                    <tr>{productCells(mainDetail, { productName: item.productName, internalCode: item.internalCode, sku: item.sku })}<td>{item.requestedCartonCount}</td><td><input type="number" min="0" max={lot?.remainingCartonCount} step="1" value={draft.cartons} onChange={(event) => patchReview(item, 'cartons', event.target.value)} /></td>{temporary(item.id) ? <td colSpan={4}>待认领后补齐</td> : <><td>{valueText(item.suggestedProductQuantity)}{item.isEstimated ? '（系统估算）' : ''}</td><td><input type="number" min="0" value={draft.quantity} onChange={(event) => patchReview(item, 'quantity', event.target.value)} /></td><td>{valueText(item.suggestedCbm)}</td><td><input type="number" min="0" step="0.0001" value={draft.cbm} onChange={(event) => patchReview(item, 'cbm', event.target.value)} /></td></>}<td><input value={draft.note} onChange={(event) => patchReview(item, 'note', event.target.value)} /></td></tr>
                     {mixedProductDetails(item.productDetails).map((detail) => <tr className="mixed-child-row" key={`${item.id}:${detail.id}`}>
                       {productCells(detail, { productName: item.productName, internalCode: item.internalCode, sku: item.sku })}<td /><td /><td>{valueText(detail.quantity)}</td><td /><td>{valueText(detail.totalCbm)}</td><td /><td>{mixedNote(detail)}</td>
                     </tr>)}
                   </Fragment>;
                 })}</tbody>
               </table></div>
-              <div className="form-actions"><button className="primary" type="button" disabled={Boolean(busyKey) || activeBatch.items.length === 0} onClick={() => void reviewBatch(true)}>{busyKey ? '正在处理...' : '确认进入海运在途'}</button><button type="button" disabled={Boolean(busyKey)} onClick={() => void reviewBatch(false)}>退回海川</button></div>
+              <div className="form-actions"><button className="primary" type="button" disabled={Boolean(busyKey) || activeBatch.items.length === 0} onClick={() => void reviewBatch(true)}>{busyKey ? '正在处理...' : reviewTotals.unknown ? '确认装柜审核' : '确认进入海运在途'}</button><button type="button" disabled={Boolean(busyKey)} onClick={() => void reviewBatch(false)}>退回海川</button></div>
             </div>
           )}
         </div>
@@ -737,7 +789,7 @@ export function HaichuanWorkflowPage({
           <tbody>{loadedProducts.map(({ batch, item }) => {
             const fallback = { productName: item.productName, internalCode: item.internalCode, sku: item.sku };
             return <Fragment key={`${batch.id}-${item.id}`}>
-              <tr>{productCells(mainProductDetail(item.productDetails), fallback)}<td>{batch.containerDate}</td><td>{item.approvedCartonCount ?? item.requestedCartonCount}</td><td>{valueText(item.approvedProductQuantity ?? item.suggestedProductQuantity)}</td><td>{valueText(item.approvedCbm ?? item.suggestedCbm, 8)}</td><td>{loadingStatusLabel(batch.status)}</td><td>{batch.reviewedAt ? new Date(batch.reviewedAt).toLocaleString() : '-'}</td><td>{item.note || batch.note || '-'}</td></tr>
+              <tr>{productCells(mainProductDetail(item.productDetails), fallback)}<td>{batch.containerDate}</td><td>{item.approvedCartonCount ?? item.requestedCartonCount}</td><td>{temporary(item.id) ? '待补' : valueText(item.approvedProductQuantity ?? item.suggestedProductQuantity)}</td><td>{temporary(item.id) ? '待补' : valueText(item.approvedCbm ?? item.suggestedCbm, 8)}</td><td>{loadingStatusLabel(batch.status)}</td><td>{batch.reviewedAt ? new Date(batch.reviewedAt).toLocaleString() : '-'}</td><td>{item.note || batch.note || '-'}</td></tr>
               {mixedProductDetails(item.productDetails).map((detail) => <tr className="mixed-child-row" key={`${batch.id}:${item.id}:${detail.id}`}>
                 {productCells(detail, fallback)}<td>{batch.containerDate}</td><td /><td>{valueText(detail.quantity)}</td><td>{valueText(detail.totalCbm, 8)}</td><td>混装子行</td><td /><td>{mixedNote(detail)}</td>
               </tr>)}
@@ -764,8 +816,8 @@ export function HaichuanWorkflowPage({
               <strong>{item.productName} · {item.sku} · {item.internalCode}</strong>
               <div>库存批次：{item.warehouseLotId}</div>
               {mixedProductDetails(item.productDetails).map(detail => <div key={detail.id}>混装：{detail.productName} · {detail.sku} · {detail.internalCode}</div>)}
-              <div>原申报：{item.requestedCartonCount} 件 / {valueText(item.suggestedProductQuantity)} 个 / {valueText(item.suggestedCbm, 4)} CBM</div>
-              <div>我方调整结果：{item.approvedCartonCount ?? item.requestedCartonCount} 件 / {valueText(item.approvedProductQuantity ?? item.suggestedProductQuantity)} 个 / {valueText(item.approvedCbm ?? item.suggestedCbm, 4)} CBM　{item.note}</div>
+              <div>原申报：{item.requestedCartonCount} 件{!temporary(item.id) && <> / {valueText(item.suggestedProductQuantity)} 个 / {valueText(item.suggestedCbm, 4)} CBM</>}</div>
+              <div>我方调整结果：{item.approvedCartonCount ?? item.requestedCartonCount} 件{!temporary(item.id) && <> / {valueText(item.approvedProductQuantity ?? item.suggestedProductQuantity)} 个 / {valueText(item.approvedCbm ?? item.suggestedCbm, 4)} CBM</>}　{item.note}</div>
             </div>)}
           </details>)}
         </section>

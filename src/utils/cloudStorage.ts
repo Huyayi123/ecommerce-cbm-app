@@ -1863,6 +1863,8 @@ export function subscribeToSharedTables(onChange: () => void): () => void {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'haichuan_warehouse_lots' }, onChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'haichuan_loading_batches' }, onChange)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'haichuan_loading_items' }, onChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'hc_receipts' }, onChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'hc_allocations' }, onChange)
     .subscribe();
 
   return () => {

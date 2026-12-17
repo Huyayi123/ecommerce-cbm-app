@@ -59,7 +59,7 @@ import {
   upsertPurchasePools,
   upsertPurchaseRecords,
 } from './utils/cloudStorage';
-import { confirmHaichuanReceipt, createHaichuanInboundItems, deleteHaichuanWarehouseLot, deletePendingHaichuanInboundItems, fetchHaichuanData, reviewHaichuanLoadingBatch, submitHaichuanLoadingBatch, syncApprovedHaichuanLoadingItems, syncPendingHaichuanInboundItems, updateHaichuanWarehouseQuantity } from './utils/haichuanStorage';
+import { autoClaimReceipts, confirmHaichuanReceipt, createHaichuanInboundItems, deleteHaichuanWarehouseLot, deletePendingHaichuanInboundItems, fetchHaichuanData, reviewHaichuanLoadingBatch, submitHaichuanLoadingBatch, syncApprovedHaichuanLoadingItems, syncPendingHaichuanInboundItems, updateHaichuanWarehouseQuantity } from './utils/haichuanStorage';
 import { formatErrorMessage } from './utils/errors';
 import { applyApprovedLogisticsBatch } from './utils/logistics';
 import { canDelete, canEdit } from './utils/permissions';
@@ -94,7 +94,7 @@ function isOptionalProfileLoadError(index: number, error: unknown): boolean {
 }
 
 function App() {
-  const [activePage, setActivePage] = useState<PageKey>('my-orders');
+  const [activePage, setActivePage] = useState<PageKey>(new URLSearchParams(location.search).has('hcPhoto') ? 'haichuan-warehouse' : 'my-orders');
   const [profile, setProfile] = useState<AppProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
@@ -503,7 +503,13 @@ function App() {
     try {
       const savedPool = await appendPurchaseRecordsToPool({ ...pool, records: [] }, submittedRecords);
       await upsertPurchaseRecords(submittedRecords);
-      if (haichuanProfile && haichuanRecords.length > 0) await createHaichuanInboundItems(haichuanRecords, haichuanProfile, skuItems);
+      if (haichuanProfile && haichuanRecords.length > 0) {
+        await createHaichuanInboundItems(haichuanRecords, haichuanProfile, skuItems);
+        if (profile?.role === 'owner' || profile?.role === 'admin') {
+          try { await autoClaimReceipts(); }
+          catch { setStatusMessage('采购已提交，暂收匹配失败，请到待认领货物页重新核对。'); }
+        }
+      }
       setPurchasePools((current) => {
         const existingIds = new Set(current.map((item) => item.id));
         if (!existingIds.has(savedPool.id)) return [savedPool, ...current];
@@ -961,6 +967,7 @@ function App() {
           data={haichuanData}
           onRefresh={async () => {
             setHaichuanData(await fetchHaichuanData());
+            setPurchaseRecords(await fetchPurchaseRecords());
             const refreshedProfiles = await fetchProfiles();
             setProfiles(refreshedProfiles);
           }}

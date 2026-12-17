@@ -1,3 +1,4 @@
+import type { Receipt, Allocation } from './provisional';
 import { supabase } from '../lib/supabase';
 import type {
   AppProfile,
@@ -159,7 +160,9 @@ async function readAllHaichuanRows(makePage: (from: number, to: number) => Promi
 
 export async function fetchHaichuanData(): Promise<HaichuanData> {
   const db = client();
-  const [inboundRows, lotRows, batchRows] = await Promise.all([
+  const [receiptRows, allocationRows, inboundRows, lotRows, batchRows] = await Promise.all([
+    readAllHaichuanRows((from,to) => db.from('hc_receipts').select('*').order('created_at',{ascending:false}).order('id').range(from,to)),
+    readAllHaichuanRows((from,to) => db.from('hc_allocations').select('*').order('id').range(from,to)),
     readAllHaichuanRows((from, to) => db.from('haichuan_inbound_items').select('*').order('created_at', { ascending: false }).order('id').range(from, to)),
     readAllHaichuanRows((from, to) => db.from('haichuan_warehouse_lots').select('*').order('created_at', { ascending: false }).order('id').range(from, to)),
     readAllHaichuanRows((from, to) => db.from('haichuan_loading_batches').select('*').order('container_date', { ascending: false }).order('created_at', { ascending: false }).order('id').range(from, to)),
@@ -175,11 +178,37 @@ export async function fetchHaichuanData(): Promise<HaichuanData> {
     const item = mapLoadingItem(row);
     itemsByBatch.set(item.batchId, [...(itemsByBatch.get(item.batchId) ?? []), item]);
   }
+  const receipts = receiptRows as Receipt[];
+  const allocations = allocationRows as Allocation[];
+  const receiptById = new Map(receipts.map(r => [r.id,r]));
+  const batches = batchRows.map(row => mapLoadingBatch(row, itemsByBatch.get(textValue(row.id)) ?? []));
+  const byId = new Map(batches.map(b => [b.id,b]));
+  for (const a of allocations) {
+    const r = receiptById.get(a.receipt_id);
+    const b = byId.get(a.batch_id);
+    if (!b || !r || (r.claimed_at && b.status !== 'rejected')) continue;
+    b.items.push(mapLoadingItem({
+      id:a.id, batch_id:b.id, warehouse_lot_id:r.id, sku:r.barcode,
+      product_name:'暂收 · 待认领', requested_carton_count:a.requested,
+      approved_carton_count:a.approved, note:a.note || r.note, created_at:r.created_at,
+    }));
+  }
+  const temporaryLots = receipts.filter(r => !r.claimed_at && r.remaining > 0).map(r => mapWarehouseLot({
+    id:r.id, sku:r.barcode, product_name:'暂收 · 待认领 ' + new Date(r.created_at).toLocaleDateString('zh-CN'),
+    initial_carton_count:r.cartons, remaining_carton_count:r.remaining, reserved_carton_count:r.reserved,
+    status:r.reserved ? 'fully_reserved' : 'available', latest_logistics_note:r.note, created_at:r.created_at,
+  }));
   return {
+    receipts, allocations,
     inboundItems: inboundRows.map(mapInbound),
-    warehouseLots: lotRows.map(mapWarehouseLot),
-    loadingBatches: batchRows.map((row) => mapLoadingBatch(row, itemsByBatch.get(textValue(row.id)) ?? [])),
+    warehouseLots: [...lotRows.map(mapWarehouseLot), ...temporaryLots],
+    loadingBatches: batches,
   };
+}
+
+export async function autoClaimReceipts() {
+  const { error } = await client().rpc('hc_auto_claim');
+  if (error) throw new Error(formatErrorMessage(error));
 }
 
 export async function createHaichuanInboundItems(records: PurchaseRecord[], logisticsProfile: AppProfile, skuItems: SkuItem[] = []): Promise<void> {
@@ -277,7 +306,7 @@ export async function syncApprovedHaichuanLoadingItems(records: PurchaseRecord[]
       approved_carton_count: values.approvedCartonCount,
       approved_product_quantity: values.approvedProductQuantity,
       updated_at: now,
-    }).eq('purchase_record_id', record.id).in('batch_id', approvedBatchIds);
+    }).eq('purchase_record_id', record.id).not('id', 'like', 'claim-%').in('batch_id', approvedBatchIds);
   }));
   const error = results.find((result) => result.error)?.error;
   if (error) throw new Error(formatErrorMessage(error));
@@ -340,7 +369,7 @@ export async function submitHaichuanLoadingBatch(input: {
   note: string;
   items: Array<{ warehouseLotId: string; requestedCartonCount: number; note?: string }>;
 }): Promise<void> {
-  const { error } = await client().rpc('submit_haichuan_loading_batch', {
+  const { error } = await client().rpc('hc_submit', {
     p_batch_id: input.id,
     p_container_date: input.containerDate,
     p_note: input.note,
@@ -363,7 +392,7 @@ export async function reviewHaichuanLoadingBatch(input: {
     note?: string;
   }>;
 }): Promise<void> {
-  const { error } = await client().rpc('review_haichuan_loading_batch', {
+  const { error } = await client().rpc('hc_review', {
     p_batch_id: input.batchId,
     p_container_date: input.containerDate,
     p_note: input.note,

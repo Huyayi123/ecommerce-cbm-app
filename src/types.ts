@@ -219,6 +219,8 @@ export type HaichuanLoadingBatch = {
 };
 
 export type HaichuanData = {
+  receipts?: import('./utils/provisional').Receipt[];
+  allocations?: import('./utils/provisional').Allocation[];
   inboundItems: HaichuanInboundItem[];
   warehouseLots: HaichuanWarehouseLot[];
   loadingBatches: HaichuanLoadingBatch[];
