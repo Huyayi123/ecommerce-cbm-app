@@ -32,6 +32,27 @@ try {
   assert.deepEqual(controls.toggleAllHaichuanWarehouseLots({ hidden: 2 }, lots), { hidden: 2, available: 4 });
   assert.deepEqual(controls.toggleAllHaichuanWarehouseLots({ hidden: 2, available: 4 }, lots), { hidden: 2 });
 
+  const stock = [100, 80, 50].map((n, index) => ({
+    id: String(index), remainingCartonCount: n, reservedCartonCount: 0, productDetails: [],
+    remainingProductQuantity: n * 10, remainingCbm: n / 10, hasPackingVariance: true,
+  }));
+  const plan = left => controls.planHaichuanLoading([...stock, lots[1]], left);
+  assert.deepEqual(plan({0: 5, 2: 50}).items, [
+    {warehouseLotId: '0', requestedCartonCount: 95}, {warehouseLotId: '1', requestedCartonCount: 80},
+  ]);
+  assert.equal(plan({0: 5, 2: 50}).quantity, 1750);
+  assert.equal(plan({0: 5, 2: 50}).cbm, 17.5);
+  assert.equal(plan({}).total, 230);
+  assert.equal(plan({}).items.length, 3);
+  assert.deepEqual(plan({0: 100, 1: 80, 2: 50}).items, []);
+  for (const left of [{0: 101}, {1: 0}, {0: 1.2}, {missing: 1}, {frozen: 1}]) {
+    assert.ok(plan(left).error);
+    assert.deepEqual(plan(left).items, []);
+  }
+  stock[0].productDetails = [{}, {}];
+  assert.ok(plan({0: 5}).error);
+  assert.equal(plan({0: 100}).items.length, 2);
+
   const lot = { initialProductQuantity: 100, remainingProductQuantity: 70, initialCbm: 2, unitCbm: 0.02 };
   assert.deepEqual(controls.previewHaichuanWarehouseQuantity(lot, 80), {
     consumed: 30,

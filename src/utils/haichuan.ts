@@ -134,3 +134,28 @@ export function previewHaichuanWarehouseQuantity(
   const unitCbm = lot.initialProductQuantity > 0 ? lot.initialCbm / lot.initialProductQuantity : lot.unitCbm;
   return { consumed, remaining, remainingCbm: remaining * unitCbm, valid };
 }
+
+export function planHaichuanLoading(lots: HaichuanWarehouseLot[], leftovers: Record<string, number>) {
+  let total = 0, left = 0, quantity = 0, cbm = 0;
+  let error = '';
+  const eligible = selectableHaichuanWarehouseLots(lots);
+  const ids = new Set(eligible.map(lot => lot.id));
+  if (Object.keys(leftovers).some(id => !ids.has(id))) error = '剩货批次已不可用，请重新核对库存。';
+  const rows = eligible.map(lot => {
+    const count = leftovers[lot.id] ?? 0;
+    if (lot.id in leftovers && (!Number.isInteger(count) || count < 1 || count > lot.remainingCartonCount ||
+        (lot.productDetails.length > 1 && count !== lot.remainingCartonCount))) {
+      error = (lot.sku || lot.id) + ' 剩货件数无效，请修改件数或取消勾选。混装批次只能整批留仓。';
+    }
+    const requestedCartonCount = lot.remainingCartonCount - count;
+    const suggestion = calculateHaichuanLoadingSuggestion(lot, requestedCartonCount);
+    total += lot.remainingCartonCount;
+    left += count;
+    quantity += suggestion.productQuantity;
+    cbm += suggestion.cbm;
+    return { lot, left: count, requestedCartonCount };
+  });
+  const items = error ? [] : rows.filter(row => row.requestedCartonCount > 0)
+    .map(({lot, requestedCartonCount}) => ({warehouseLotId: lot.id, requestedCartonCount}));
+  return { rows, items, error, total, left, quantity, cbm };
+}

@@ -3,11 +3,11 @@ import { filterByBarcodeSku } from '../utils/barcodeMatching';
 import { RefreshAllAlibabaLogistics } from '../components/RefreshAllAlibabaLogistics';
 import { PurchaseLogisticsBadge } from '../components/PurchaseLogisticsBadge';
 import { alibabaLogisticsEnabled, useAlibabaLogistics } from '../utils/alibabaLogistics';
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import type { AppProfile, HaichuanData, HaichuanLoadingBatch, HaichuanLoadingItem, HaichuanProductDetail, HaichuanReceiptEvent, HaichuanReceiptType, HaichuanWarehouseLot } from '../types';
 import { formatErrorMessage } from '../utils/errors';
 import { exportHaichuanTable } from '../utils/exporters';
-import { calculateHaichuanLoadingSuggestion, previewHaichuanWarehouseQuantity, selectableHaichuanWarehouseLots, toggleAllHaichuanWarehouseLots } from '../utils/haichuan';
+import { planHaichuanLoading, calculateHaichuanLoadingSuggestion, previewHaichuanWarehouseQuantity, selectableHaichuanWarehouseLots, toggleAllHaichuanWarehouseLots } from '../utils/haichuan';
 import { fetchHaichuanReceiptEvents } from '../utils/haichuanStorage';
 import { purchaseColumnLabels as labels } from '../utils/purchaseColumns';
 
@@ -144,7 +144,8 @@ export function HaichuanWorkflowPage({
     lot.sku, lot.productName, lot.englishName, lot.internalCode,
     ...lot.productDetails.flatMap((detail) => [detail.sku, detail.productName, detail.englishName, detail.internalCode]),
   ], search)), [data.warehouseLots, search]);
-  const scannedLots = filterByBarcodeSku(visibleLots, scanSku);
+  const availableWarehouseLots = data.warehouseLots;
+  const scannedLots = filterByBarcodeSku(availableWarehouseLots, scanSku);
   const selectableScannedLots = selectableHaichuanWarehouseLots(scannedLots);
   const allScannedLotsSelected = selectableScannedLots.length > 0 && selectableScannedLots.every((lot) => selectedLots[lot.id] !== undefined);
   const submittedBatches = useMemo(() => data.loadingBatches.filter((batch) => batch.status === 'submitted'), [data.loadingBatches]);
@@ -266,22 +267,63 @@ export function HaichuanWorkflowPage({
     if (deleted) setDeleteLot(null);
   }
 
+  const handleScan = useCallback((sku: string) => {
+    if (busyKey) return;
+    setSearch('');
+    setScanSku(sku);
+    if (scanMode !== 'warehouse') return;
+    const matches = selectableHaichuanWarehouseLots(filterByBarcodeSku(availableWarehouseLots, sku));
+    if (matches.length !== 1) {
+      setMessage(matches.length ? '同码多批次，请按批次登记剩货。' : '没有匹配的可用库存，本次未登记。');
+      return;
+    }
+    const lot = matches[0];
+    const previous = selectedLots[lot.id] ?? 0;
+    if (previous >= lot.remainingCartonCount) {
+      setMessage('该批次已达可用件数上限，本次未增加。');
+      return;
+    }
+    const count = lot.productDetails.length > 1 ? lot.remainingCartonCount : previous + 1;
+    setMessage(lot.sku + ' 已登记剩货 ' + count + ' 件，请核对。');
+    setSelectedLots(current => ({ ...current, [lot.id]: count }));
+  }, [availableWarehouseLots, busyKey, scanMode, selectedLots]);
+
+  const plan = useMemo(() => planHaichuanLoading(availableWarehouseLots, selectedLots), [availableWarehouseLots, selectedLots]);
+  const summary = '全仓可用 ' + plan.total + ' 件 · 剩货 ' + plan.left + ' 件 · 申报装柜 ' + (plan.total - plan.left) + ' 件 / ' + valueText(plan.quantity) + ' 个 / ' + valueText(plan.cbm, 4) + ' CBM';
+  const loadingPreview = <>
+    <p className="form-hint">只登记剩货，未登记的可用批次全部装柜。搜索不影响提交范围，冻结批次不参与。</p>
+    {plan.error ? <div className="inline-error">{plan.error}<button type="button" onClick={() => setSelectedLots({})}>清空剩货重新登记</button></div> :
+      <details><summary>{summary} · 核对明细</summary>
+        {plan.rows.map(({lot, left, requestedCartonCount}) => <p key={lot.id}>
+          {lot.productName} · {lot.sku} · {lot.id}　剩 {left} 件 / 装 {requestedCartonCount} 件
+          {left > 0 && <button type="button" disabled={Boolean(busyKey)} onClick={() => toggleLot(lot, false)}>撤销剩货</button>}
+        </p>)}
+      </details>}
+    <button className="primary" type="button" disabled={Boolean(busyKey || plan.error) || !plan.items.length} onClick={() => void submitLoading()}>
+      {busyKey === 'submit-loading' ? '正在提交...' : plan.left ? '提交装柜审核' : '无剩货，全部装柜'}
+    </button>
+  </>;
+
   async function submitLoading() {
-    const items = Object.entries(selectedLots).map(([warehouseLotId, requestedCartonCount]) => ({ warehouseLotId, requestedCartonCount }));
+    const { items, error } = plan;
+    if (error) return setMessage(error);
     if (!containerDate) {
       setMessage('请先填写装柜日期。');
       return;
     }
     if (items.length === 0) {
-      setMessage('请至少选择一条仓库存货。');
+      setMessage('没有可装柜的货物，请核对剩货和冻结库存。');
       return;
     }
-    await runAction('submit-loading', () => onSubmitBatch({
+    if (!window.confirm(summary + '\n未登记剩货的可用批次将全部装柜，包含搜索范围外的产品。确认提交我方审核？')) return;
+    const saved = await runAction('submit-loading', () => onSubmitBatch({
       id: `hc-load-${crypto.randomUUID()}`,
       containerDate,
       note: batchNote,
       items,
     }), '装柜批次提交成功，已进入我方审核。');
+    if (!saved) return;
+    setScanSku('');
     setSelectedLots({});
     setBatchNote('');
   }
@@ -468,7 +510,7 @@ export function HaichuanWorkflowPage({
       <div className="section-heading">
         <div>
           <h2>{isLogistics ? '海川物流工作台' : '海川仓库管理'}</h2>
-          <p>采购数量保持不变；海川仅确认实际箱数，并按仓库批次分批装柜。</p>
+          <p>海川登记剩货后提交装柜明细，我方审核通过后更新库存。</p>
         </div>
         <div className="section-heading-actions">
           {alibabaLogisticsEnabled && logistics.canRefreshAll && <RefreshAllAlibabaLogistics onUpdated={logistics.reload}/>}
@@ -491,13 +533,13 @@ export function HaichuanWorkflowPage({
         <div className="barcode-workbench">
           <div className="barcode-mode-switch" role="group" aria-label="扫码业务类型">
             <button type="button" className={scanMode === 'inbound' ? 'active' : ''} onClick={() => { setScanMode('inbound'); setScanSku(''); }}>收货扫码</button>
-            <button type="button" className={scanMode === 'warehouse' ? 'active' : ''} onClick={() => { setScanMode('warehouse'); setScanSku(''); }}>装柜扫码</button>
+            <button type="button" className={scanMode === 'warehouse' ? 'active' : ''} onClick={() => { setScanMode('warehouse'); setScanSku(''); }}>剩货扫码</button>
           </div>
-          <BarcodeScanControl
+          <BarcodeScanControl key={scanMode}
             value={scanSku}
             matchCount={scanMode === 'inbound' ? scannedInbound.length : scannedLots.length}
             targetLabel={scanMode === 'inbound' ? '待入仓' : '仓库存货'}
-            onScan={(sku) => { setSearch(''); setScanSku(sku); }}
+            onScan={handleScan}
             onClear={() => setScanSku('')}
           />
 
@@ -520,24 +562,27 @@ export function HaichuanWorkflowPage({
             })}
           </div>}
 
-          {scanSku && scanMode === 'warehouse' && scannedLots.length > 0 && <>
+          {scanMode === 'warehouse' && <>
             <div className="barcode-workbench-results">
-              {scannedLots.map((lot, index) => {
+              <p>单一可用批次每扫一次记 1 件剩货，可直接修改总件数。混装批次整批保留。同码多批次请勾选并填写剩货件数。</p>
+              {scanSku && scannedLots.map((lot) => {
                 const available = Math.max(0, lot.remainingCartonCount - lot.reservedCartonCount);
                 const checked = selectedLots[lot.id] !== undefined;
                 const mainDetail = mainProductDetail(lot.productDetails);
                 return <article className={`mobile-record-card barcode-workbench-card barcode-match-card${checked ? ' selected' : ''}`} key={lot.id}>
-                  <div className="mobile-record-heading"><div><strong>{mainDetail?.productName || lot.productName || '-'}</strong><span>SKU：{mainDetail?.sku || lot.sku || '-'}</span><span>内部编码：{mainDetail?.internalCode || lot.internalCode || '-'}</span></div><div className="mobile-scan-badges"><span className="mobile-status-chip">{lot.hasPackingVariance ? '包装件数有差异' : warehouseStatusLabel(lot)}</span>{index === 0 && <span className="barcode-recommended-chip">建议处理</span>}</div></div>
+                  <div className="mobile-record-heading"><div><strong>{mainDetail?.productName || lot.productName || '-'}</strong><span>SKU：{mainDetail?.sku || lot.sku || '-'}</span><span>内部编码：{mainDetail?.internalCode || lot.internalCode || '-'}</span></div><div className="mobile-scan-badges"><span className="mobile-status-chip">{lot.hasPackingVariance ? '包装件数有差异' : warehouseStatusLabel(lot)}</span></div></div>
                   <dl className="mobile-record-metrics"><div><dt>采购总数量</dt><dd>{valueText(lot.initialProductQuantity)}</dd></div><div><dt>入仓件数</dt><dd>{lot.initialCartonCount}</dd></div><div><dt>剩余件数</dt><dd>{lot.remainingCartonCount}</dd></div><div><dt>冻结件数</dt><dd>{lot.reservedCartonCount}</dd></div><div><dt>剩余数量</dt><dd>{valueText(lot.remainingProductQuantity)}</dd></div><div><dt>剩余 CBM</dt><dd>{valueText(lot.remainingCbm)}</dd></div></dl>
                   {mixedProductDetails(lot.productDetails).length > 0 && <div className="mobile-record-note">{mixedProductDetails(lot.productDetails).map((detail) => <span key={detail.id}>{detail.productName || detail.sku}：{mixedNote(detail)}</span>)}</div>}
-                  <div className="mobile-record-selection"><label className="mobile-checkbox-label"><input type="checkbox" checked={checked} disabled={available <= 0 || Boolean(busyKey)} onChange={(event) => toggleLot(lot, event.target.checked)} />选择本次装柜</label><label>本次装柜件数<input type="number" min={lot.productDetails.length > 1 ? available : 1} max={available} step="1" disabled={!checked || Boolean(busyKey) || lot.productDetails.length > 1} value={checked ? selectedLots[lot.id] : available} title={lot.productDetails.length > 1 ? '混装库存需整批装走，避免拆散同一混装箱内商品' : ''} onChange={(event) => setSelectedLots((current) => ({ ...current, [lot.id]: Number(event.target.value) }))} /></label></div>
+                  <span>库存批次：{lot.id}</span>
+                  <div className="mobile-record-selection"><label className="mobile-checkbox-label"><input type="checkbox" checked={checked} disabled={available <= 0 || lot.reservedCartonCount > 0 || Boolean(busyKey)} onChange={(event) => toggleLot(lot, event.target.checked)} />登记剩货</label><label>剩货件数<input type="number" min={lot.productDetails.length > 1 ? available : 1} max={available} step="1" disabled={!checked || Boolean(busyKey) || lot.productDetails.length > 1} value={checked ? selectedLots[lot.id] : 0} title={lot.productDetails.length > 1 ? '混装库存需整批留仓，避免拆散同一混装箱内商品' : ''} onChange={(event) => setSelectedLots((current) => ({ ...current, [lot.id]: Number(event.target.value) }))} /></label></div>
                 </article>;
               })}
             </div>
             <div className="record-form barcode-loading-submit">
               <label>{labels.containerDate}<input type="date" value={containerDate} onChange={(event) => setContainerDate(event.target.value)} /></label>
               <label>{labels.note}<input value={batchNote} onChange={(event) => setBatchNote(event.target.value)} /></label>
-              <div className="form-actions"><button type="button" disabled={selectableScannedLots.length === 0 || Boolean(busyKey)} onClick={() => setSelectedLots((current) => toggleAllHaichuanWarehouseLots(current, scannedLots))}>{allScannedLotsSelected ? '取消当前 SKU 全部选择' : `选择当前 SKU 全部批次（${selectableScannedLots.length}）`}</button><button className="primary" type="button" disabled={Boolean(busyKey)} onClick={() => void submitLoading()}>{busyKey === 'submit-loading' ? '正在提交...' : '提交装柜审核'}</button></div>
+              <div className="form-actions"><button type="button" disabled={!scanSku || selectableScannedLots.length === 0 || Boolean(busyKey)} onClick={() => setSelectedLots((current) => toggleAllHaichuanWarehouseLots(current, scannedLots))}>{allScannedLotsSelected ? '撤销当前 SKU 剩货' : `当前 SKU 全部留仓（${selectableScannedLots.length}）`}</button></div>
+              {loadingPreview}
             </div>
           </>}
         </div>
@@ -617,12 +662,13 @@ export function HaichuanWorkflowPage({
             <div className="record-form">
               <label>{labels.containerDate}<input type="date" value={containerDate} onChange={(event) => setContainerDate(event.target.value)} /></label>
               <label>{labels.note}<input value={batchNote} onChange={(event) => setBatchNote(event.target.value)} /></label>
-              <div className="form-actions"><button type="button" disabled={selectableVisibleLots.length === 0 || Boolean(busyKey)} onClick={toggleAllVisibleLots}>{allVisibleLotsSelected ? '取消全部选择' : `全部选择（${selectableVisibleLots.length}）`}</button><button className="primary" type="button" disabled={Boolean(busyKey)} onClick={() => void submitLoading()}>{busyKey === 'submit-loading' ? '正在提交...' : '提交装柜审核'}</button></div>
+              <div className="form-actions"><button type="button" disabled={selectableVisibleLots.length === 0 || Boolean(busyKey)} onClick={toggleAllVisibleLots}>{allVisibleLotsSelected ? '撤销当前列表剩货' : `当前列表全部留仓（${selectableVisibleLots.length}）`}</button></div>
+              {loadingPreview}
             </div>
           )}
           <div className="table-wrap haichuan-table-wrap">
             <table className="haichuan-table">
-              <thead><tr>{isLogistics && <th>选择</th>}<th className="haichuan-pin haichuan-pin-product">{labels.productName}</th><th className="haichuan-pin haichuan-pin-english">英文名称</th><th className="haichuan-pin haichuan-pin-code">{labels.internalCode}</th><th className="haichuan-pin haichuan-pin-sku">{labels.sku}</th><th>{labels.purchaseTotalQuantity}</th><th>入仓总件数</th><th>剩余件数</th><th>冻结件数</th><th>{labels.unitsPerCarton}</th><th>{labels.tailQuantity}</th><th>剩余数量</th><th>剩余 CBM</th><th>{labels.status}</th>{isLogistics ? <th>本次装柜件数</th> : <th>{labels.actions}</th>}</tr></thead>
+              <thead><tr>{isLogistics && <th>剩货</th>}<th className="haichuan-pin haichuan-pin-product">{labels.productName}</th><th className="haichuan-pin haichuan-pin-english">英文名称</th><th className="haichuan-pin haichuan-pin-code">{labels.internalCode}</th><th className="haichuan-pin haichuan-pin-sku">{labels.sku}</th><th>{labels.purchaseTotalQuantity}</th><th>入仓总件数</th><th>剩余件数</th><th>冻结件数</th><th>{labels.unitsPerCarton}</th><th>{labels.tailQuantity}</th><th>剩余数量</th><th>剩余 CBM</th><th>{labels.status}</th>{isLogistics ? <th>剩货件数</th> : <th>{labels.actions}</th>}</tr></thead>
               <tbody>
                 {visibleLots.map((lot) => {
                   const available = Math.max(0, lot.remainingCartonCount - lot.reservedCartonCount);
@@ -631,13 +677,13 @@ export function HaichuanWorkflowPage({
                   return (
                     <Fragment key={lot.id}>
                       <tr>
-                        {isLogistics && <td><input type="checkbox" checked={checked} disabled={available <= 0 || Boolean(busyKey)} onChange={(event) => toggleLot(lot, event.target.checked)} /></td>}
+                        {isLogistics && <td><input type="checkbox" checked={checked} disabled={available <= 0 || lot.reservedCartonCount > 0 || Boolean(busyKey)} onChange={(event) => toggleLot(lot, event.target.checked)} /></td>}
                         {productCells(mainDetail, lot)}
                         <td>{valueText(lot.initialProductQuantity)}</td><td>{lot.initialCartonCount}</td><td>{lot.remainingCartonCount}</td><td>{lot.reservedCartonCount}</td>
                         <td>{valueText(lot.declaredUnitsPerCarton)}</td><td>{valueText(lot.declaredTailQuantity)}</td>
                         <td>{valueText(lot.remainingProductQuantity)}</td><td>{valueText(lot.remainingCbm)}</td>
                         <td>{lot.hasPackingVariance ? '包装件数有差异' : warehouseStatusLabel(lot)}</td>
-                        {isLogistics ? <td><input type="number" min={lot.productDetails.length > 1 ? available : 1} max={available} step="1" disabled={!checked || Boolean(busyKey) || lot.productDetails.length > 1} value={checked ? selectedLots[lot.id] : available} title={lot.productDetails.length > 1 ? '混装库存需整批装走，避免拆散同一混装箱内商品' : ''} onChange={(event) => setSelectedLots((current) => ({ ...current, [lot.id]: Number(event.target.value) }))} /></td> : <td className="row-actions"><button type="button" disabled={Boolean(busyKey)} onClick={() => openQuantityDialog(lot)}>修改数量</button><button className="danger" type="button" disabled={Boolean(busyKey)} onClick={() => setDeleteLot(lot)}>删除</button></td>}
+                        {isLogistics ? <td><input type="number" min={lot.productDetails.length > 1 ? available : 1} max={available} step="1" disabled={!checked || Boolean(busyKey) || lot.productDetails.length > 1} value={checked ? selectedLots[lot.id] : 0} title={lot.productDetails.length > 1 ? '混装库存需整批留仓，避免拆散同一混装箱内商品' : ''} onChange={(event) => setSelectedLots((current) => ({ ...current, [lot.id]: Number(event.target.value) }))} /></td> : <td className="row-actions"><button type="button" disabled={Boolean(busyKey)} onClick={() => openQuantityDialog(lot)}>修改数量</button><button className="danger" type="button" disabled={Boolean(busyKey)} onClick={() => setDeleteLot(lot)}>删除</button></td>}
                       </tr>
                       {mixedProductDetails(lot.productDetails).map((detail) => <tr className="mixed-child-row" key={`${lot.id}:${detail.id}`}>
                         {isLogistics && <td />}{productCells(detail, lot)}<td>{valueText(detail.quantity)}</td><td /><td /><td /><td /><td /><td>{valueText(detail.quantity)}</td><td>{valueText(detail.totalCbm)}</td><td>{mixedNote(detail)}</td><td />
@@ -707,14 +753,22 @@ export function HaichuanWorkflowPage({
         </table></div>
       )}
 
-      {isLogistics && rejectedBatches.length > 0 && tab === 'warehouse' && (
-        <div className="table-wrap">
-          <h3>已退回装柜批次</h3>
-          <table>
-            <thead><tr><th>批次</th><th>{labels.containerDate}</th><th>退回原因</th><th>我方调整结果</th></tr></thead>
-            <tbody>{rejectedBatches.map((batch) => <tr key={batch.id}><td>{batch.id}</td><td>{batch.containerDate}</td><td>{batch.rejectionReason || '-'}</td><td>{batch.items.map((item) => `${item.internalCode || item.sku}：${item.approvedCartonCount ?? item.requestedCartonCount}件 / ${valueText(item.approvedProductQuantity ?? item.suggestedProductQuantity)}个`).join('；')}</td></tr>)}</tbody>
-          </table>
-        </div>
+      {rejectedBatches.length > 0 && (tab === 'warehouse' || tab === 'review') && (
+        <section className="haichuan-rejections">
+          <h3>已退回装柜批次（{rejectedBatches.length}）</h3>
+          {rejectedBatches.map(batch => <details key={batch.id}>
+            <summary>{batch.containerDate} · {batch.id} · {batch.items.length} 条明细 · {batch.rejectionReason || '未填写退回原因'}</summary>
+            <p>退回时间：{batch.reviewedAt ? new Date(batch.reviewedAt).toLocaleString('zh-CN') : '未记录'}　审核账号：{batch.reviewedBy || '未记录'}</p>
+            {!batch.items.length && <p>历史明细缺失</p>}
+            {batch.items.map(item => <div key={item.id}>
+              <strong>{item.productName} · {item.sku} · {item.internalCode}</strong>
+              <div>库存批次：{item.warehouseLotId}</div>
+              {mixedProductDetails(item.productDetails).map(detail => <div key={detail.id}>混装：{detail.productName} · {detail.sku} · {detail.internalCode}</div>)}
+              <div>原申报：{item.requestedCartonCount} 件 / {valueText(item.suggestedProductQuantity)} 个 / {valueText(item.suggestedCbm, 4)} CBM</div>
+              <div>我方调整结果：{item.approvedCartonCount ?? item.requestedCartonCount} 件 / {valueText(item.approvedProductQuantity ?? item.suggestedProductQuantity)} 个 / {valueText(item.approvedCbm ?? item.suggestedCbm, 4)} CBM　{item.note}</div>
+            </div>)}
+          </details>)}
+        </section>
       )}
 
       {quantityLot && (() => {
