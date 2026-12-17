@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { ReceiptPhoto } from './ReceiptPhoto';
+import { useEffect, useRef, useState } from 'react';
 import * as XLSX from 'xlsx-js-style';
 import { supabase } from '../lib/supabase';
 import type { HaichuanData } from '../types';
@@ -37,12 +38,11 @@ function Photos({ receipt }: { receipt: Receipt }) {
     load().catch(e => { if (active) setError(formatErrorMessage(e)); });
     return () => { active = false; };
   }, [receipt.photos, retry]);
-  return <div className="hc-row">
-    {links.map((url, i) => <a key={url} href={url} target="_blank" rel="noreferrer">
-      <img src={url} alt={`暂收照片 ${i + 1}`} width="108" height="108" style={{ objectFit: 'cover' }} />
-    </a>)}
-    {error || (!links.length && '正在加载照片…')}
-    <button type="button" onClick={() => setRetry(n => n + 1)}>刷新照片</button>
+  return <div>
+    <div className="hc-photo-grid">
+      {links.map((url, i) => <ReceiptPhoto key={url} source={url} index={i} onRetry={() => setRetry(n => n+1)} />)}
+    </div>
+    {error ? <p>{error} <button type="button" onClick={() => setRetry(n => n+1)}>重试</button></p> : !links.length && '正在加载照片…'}
   </div>;
 }
 
@@ -145,12 +145,20 @@ export function ClaimPanel({ receipts, allocations, data, isLogistics, onRefresh
 }
 
 function PhotoList({ receipt, expanded }: { receipt: Receipt; expanded: boolean }) {
-  const [show, setShow] = useState(expanded);
-  useEffect(() => setShow(expanded), [expanded]);
-  return <details open={show} onToggle={e => setShow(e.currentTarget.open)}>
-    <summary>照片（{receipt.photos.length}）</summary>
-    {show && <Photos receipt={receipt} />}
-  </details>;
+  const box = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(expanded);
+  useEffect(() => {
+    if (!box.current || expanded || !window.IntersectionObserver) {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), {rootMargin:'240px'});
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, [expanded]);
+  return <div ref={box} style={{minHeight:80}}>
+    {visible && <Photos receipt={receipt} />}
+  </div>;
 }
 
 function ClaimForm({ receipt: r, approved, data, onRefresh }: Pick<Props, 'data' | 'onRefresh'> & {

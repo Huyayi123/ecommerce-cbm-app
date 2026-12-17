@@ -1,3 +1,4 @@
+import { ReceiptPhoto } from './ReceiptPhoto';
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { formatErrorMessage } from '../utils/errors';
@@ -5,6 +6,8 @@ import { formatErrorMessage } from '../utils/errors';
 export function TemporaryReceipt({ barcode, existing, onSaved }: {
   barcode: string; existing: number; onSaved: () => Promise<void>;
 }) {
+  const camera = useRef<HTMLInputElement>(null);
+  const album = useRef<HTMLInputElement>(null);
   const [cartons, setCartons] = useState('1');
   const [note, setNote] = useState('');
   const [files, setFiles] = useState<File[]>([]);
@@ -32,6 +35,14 @@ export function TemporaryReceipt({ barcode, existing, onSaved }: {
   if (!checked) return <p role="status">{message || '正在核对最新入仓清单…'}
     {message && <button type="button" onClick={() => { setMessage(''); setRetry(n => n+1); }}>重试查询</button>}
   </p>;
+
+  function addPhotos(event: React.ChangeEvent<HTMLInputElement>) {
+    const next = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    const valid = next.filter(file => ['image/jpeg','image/webp','image/png'].includes(file.type) && file.size <= 12 * 1024 * 1024);
+    setMessage(valid.length === next.length ? '' : '部分照片未添加，请选择不超过 12 MB 的 JPG、PNG 或 WebP 照片。');
+    setFiles(old => [...old, ...valid]);
+  }
 
   async function save() {
     if (!supabase || saving.current) return;
@@ -76,19 +87,21 @@ export function TemporaryReceipt({ barcode, existing, onSaved }: {
     <h3>未匹配到采购单 · 先行入仓</h3>
     <strong>条码 {barcode}</strong>
     {existing > 0 && <p className="inline-error">已有 {existing} 条同码暂收记录，请核对是否重复到货。</p>}
-    <fieldset className="record-form" disabled={busy || sent}>
+    <fieldset className="record-form hc-receipt-form" disabled={busy || sent}>
       <label>实收件数<input type="number" min="1" step="1" value={cartons} onChange={e => setCartons(e.target.value)} /></label>
-      <label>现场拍照<input type="file" accept="image/*" capture="environment" onChange={e => {
-        const file = e.target.files?.[0];
-        if (file) setFiles(old => [...old, file]);
-        e.target.value = '';
-      }} /></label>
-      <label>外箱、商品或面单照片（选填）<input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e => {
-        const next = Array.from(e.target.files ?? []);
-        e.target.value = '';
-        setFiles(old => [...old, ...next]);
-      }} /></label>
-      {files.map((f,i) => <button key={i} type="button" onClick={() => setFiles(old => old.filter(x => x !== f))}>移除 {f.name}</button>)}
+      <input hidden ref={camera} type="file" aria-label="现场拍照" accept="image/*" capture="environment" onChange={addPhotos} />
+      <input hidden ref={album} type="file" aria-label="从相册多选" accept="image/jpeg,image/png,image/webp" multiple onChange={addPhotos} />
+      <div className="hc-photo-heading"><strong>货物照片（{files.length} 张）</strong>
+        <button type="button" onClick={() => album.current?.click()}>从相册选择</button>
+      </div>
+      <div className="hc-photo-grid">
+        {files.map((file,i) => <ReceiptPhoto key={i} source={file} index={i}
+          onRemove={() => setFiles(old => old.filter((_,j) => j !== i))} />)}
+        <button className="hc-camera" type="button" onClick={() => camera.current?.click()}>
+          <span aria-hidden="true">＋</span>{files.length ? '继续拍照' : '现场拍照'}
+        </button>
+      </div>
+      <small>选填，可拍外箱、商品或面单。点击照片放大查看。</small>
       <label>备注（选填）<input value={note} onChange={e => setNote(e.target.value)} /></label>
     </fieldset>
     {message && <p role="alert">{message}</p>}
