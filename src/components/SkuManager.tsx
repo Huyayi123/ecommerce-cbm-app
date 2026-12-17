@@ -55,7 +55,7 @@ const columnOptions: Array<{ key: ColumnKey; label: string }> = [
   { key: 'totalQuantity', label: '总数量' },
   { key: 'shopName', label: '店铺' },
   { key: 'buyerName', label: '采购人' },
-  { key: 'isSeasonal', label: '季节性产品' },
+  { key: 'isSeasonal', label: '备注' },
   { key: 'cartonLengthCm', label: '长cm' },
   { key: 'cartonWidthCm', label: '宽cm' },
   { key: 'cartonHeightCm', label: '高cm' },
@@ -559,7 +559,7 @@ export function SkuManager({ items, onChange, onSaveItem, loadImportMatches, onC
               {visibleColumns.has('totalQuantity') && <th>总数量</th>}
               {visibleColumns.has('shopName') && <th>店铺</th>}
               {visibleColumns.has('buyerName') && <th>采购人</th>}
-              {visibleColumns.has('isSeasonal') && <th>季节性产品</th>}
+              {visibleColumns.has('isSeasonal') && <th>备注</th>}
               {visibleColumns.has('cartonLengthCm') && <th>长cm</th>}
               {visibleColumns.has('cartonWidthCm') && <th>宽cm</th>}
               {visibleColumns.has('cartonHeightCm') && <th>高cm</th>}
