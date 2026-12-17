@@ -2085,3 +2085,33 @@ tbody tr:last-child td {
 }
 
 .sku-packing-row > .form-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+
+.haichuan-table-wrap.hc-stock-list { max-height: max(840px, 84vh); }
+.hc-stock-list .haichuan-table .hc-stock-check {
+  position: sticky;
+  left: 0;
+  width: 168px;
+  min-width: 168px;
+  background: white;
+  z-index: 5;
+  box-shadow: 1px 0 #dce4ea;
+}
+.hc-stock-list .haichuan-table th.hc-stock-check { z-index: 9; background: #eaf2f6; }
+.hc-stock-check > div { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.hc-stock-check label { display:flex; align-items:center; gap:4px; cursor:pointer; }
+.hc-stock-check input[type=checkbox] { width:16px; height:16px; }
+.hc-stock-check input[type=number] { width:72px; }
+.hc-stock-list .haichuan-table .haichuan-pin { left:auto; }
+@media (min-width: 1200px) {
+  .hc-stock-list .haichuan-table .haichuan-pin-product { left:168px; }
+}
+.haichuan-rejections { margin-top:16px; }
+.haichuan-rejections summary { cursor:pointer; font-weight:700; padding:8px 0; }
+.haichuan-rejections .table-wrap { max-height:50vh; }
+.haichuan-rejections table { min-width:720px; }
+.haichuan-rejections td:nth-child(4) { white-space:normal; overflow-wrap:anywhere; max-width:420px; }
+@media (min-width: 1650px) {
+  .hc-stock-list .haichuan-table .haichuan-pin-english { left:428px; }
+  .hc-stock-list .haichuan-table .haichuan-pin-code { left:748px; }
+  .hc-stock-list .haichuan-table .haichuan-pin-sku { left:868px; }
+}

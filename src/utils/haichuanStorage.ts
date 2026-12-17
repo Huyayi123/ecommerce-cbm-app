@@ -142,7 +142,7 @@ function mapLoadingBatch(row: Record<string, unknown>, items: HaichuanLoadingIte
     logisticsEmail: textValue(row.logistics_email), status, createdBy: textValue(row.created_by), createdAt: textValue(row.created_at),
     submittedAt: textValue(row.submitted_at), reviewedBy: textValue(row.reviewed_by), reviewedAt: textValue(row.reviewed_at),
     note: textValue(row.note), rejectionReason: textValue(row.rejection_reason),
-    items: status === 'rejected' && Array.isArray(row.rejected_items) ? row.rejected_items.map(mapLoadingItem) : items,
+    items: status === 'rejected' && Array.isArray(row.rejected_items) && row.rejected_items.length > 0 ? row.rejected_items.map(mapLoadingItem) : items,
   };
 }
 
