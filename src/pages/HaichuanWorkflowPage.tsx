@@ -3,7 +3,7 @@ import { ClaimPanel } from './ClaimPanel';
 import { temporary } from '../utils/provisional';
 import { autoClaimReceipts } from '../utils/haichuanStorage';
 import { BarcodeScanControl } from '../components/BarcodeScanControl';
-import { filterByBarcodeSku } from '../utils/barcodeMatching';
+import { filterByBarcodeSku, normalizeBarcodeSku } from '../utils/barcodeMatching';
 import { RefreshAllAlibabaLogistics } from '../components/RefreshAllAlibabaLogistics';
 import { PurchaseLogisticsBadge } from '../components/PurchaseLogisticsBadge';
 import { alibabaLogisticsEnabled, useAlibabaLogistics } from '../utils/alibabaLogistics';
@@ -151,7 +151,19 @@ export function HaichuanWorkflowPage({
   const scannedInbound = filterByBarcodeSku(data.inboundItems.filter(i => i.status === 'pending_receipt'), scanSku);
   const receipts = data.receipts ?? [];
   const openReceipts = receipts.filter(r => !r.claimed_at);
-  const sameCode = receipts.filter(r => r.barcode === scanSku);
+  const fallbackCode = tab === 'inbound' && pendingInbound.length === 0
+    ? normalizeBarcodeSku(search)
+    : tab === 'scan' && scanMode === 'inbound' && !scannedInbound.length ? scanSku : '';
+  const [verifiedSearch, setVerifiedSearch] = useState('');
+  useEffect(() => {
+    if (tab !== 'inbound' || !fallbackCode) {
+      setVerifiedSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => setVerifiedSearch(fallbackCode), 300);
+    return () => window.clearTimeout(timer);
+  }, [tab, fallbackCode]);
+  const sameCode = receipts.filter(r => r.barcode === fallbackCode);
   const unresolved = (item: HaichuanData['inboundItems'][number]) => openReceipts.some(r =>
     r.inbound_id === item.id || filterByBarcodeSku([item], r.barcode).length > 0);
   async function refreshClaims() {
@@ -626,12 +638,6 @@ export function HaichuanWorkflowPage({
             onClear={() => setScanSku('')}
           />
 
-          {scanSku && scanMode === 'inbound' && scannedInbound.length === 0 &&
-            <TemporaryReceipt barcode={scanSku} key={scanSku} existing={sameCode.length} onSaved={async () => {
-              await onRefresh();
-              setScanSku('');
-              setMessage('暂收成功，已进入仓库及待认领列表。');
-            }} />}
           {scanSku && scanMode === 'inbound' && scannedInbound.some(unresolved) && <p role="alert">已有同码暂收记录，请我方先核对认领。</p>}
           {scanSku && scanMode === 'inbound' && scannedInbound.length > 0 && <div className="barcode-workbench-results">
             {scannedInbound.map((item, index) => {
@@ -678,7 +684,15 @@ export function HaichuanWorkflowPage({
         </div>
       )}
 
-      {tab === 'inbound' && isLogistics && <>
+      {isLogistics && fallbackCode && (tab === 'scan' || verifiedSearch === fallbackCode) &&
+        <TemporaryReceipt barcode={fallbackCode} key={fallbackCode} existing={sameCode.length} onSaved={async () => {
+          await onRefresh();
+          setSearch('');
+          setScanSku('');
+          setMessage('暂收成功，已进入仓库及待认领列表。');
+        }} />}
+
+      {tab === 'inbound' && isLogistics && !fallbackCode && <>
         <div className="handheld-receipt-list">
           {pendingInbound.map((item) => {
             const mainDetail = mainProductDetail(item.productDetails);
