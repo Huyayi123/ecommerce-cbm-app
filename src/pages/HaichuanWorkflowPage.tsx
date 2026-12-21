@@ -1,3 +1,5 @@
+import './review-check.css';
+import { reviewIssue } from '../utils/reviewIssue';
 import { TemporaryReceipt } from './TemporaryReceipt';
 import { ClaimPanel } from './ClaimPanel';
 import { temporary } from '../utils/provisional';
@@ -7,7 +9,7 @@ import { filterByBarcodeSku, normalizeBarcodeSku } from '../utils/barcodeMatchin
 import { RefreshAllAlibabaLogistics } from '../components/RefreshAllAlibabaLogistics';
 import { PurchaseLogisticsBadge } from '../components/PurchaseLogisticsBadge';
 import { alibabaLogisticsEnabled, useAlibabaLogistics } from '../utils/alibabaLogistics';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppProfile, HaichuanData, HaichuanLoadingBatch, HaichuanLoadingItem, HaichuanProductDetail, HaichuanReceiptEvent, HaichuanReceiptType, HaichuanWarehouseLot } from '../types';
 import { formatErrorMessage } from '../utils/errors';
 import { exportHaichuanTable } from '../utils/exporters';
@@ -74,13 +76,13 @@ function mixedProductDetails(details: HaichuanProductDetail[]): HaichuanProductD
   return details.filter((detail) => detail.isMixed);
 }
 
-function productCells(detail: HaichuanProductDetail | undefined, fallback: { productName: string; englishName?: string; internalCode: string; sku: string }) {
+function productCells(detail: HaichuanProductDetail | undefined, fallback: { productName: string; englishName?: string; internalCode: string; sku: string }, issue?: string) {
   const productName = detail?.productName || fallback.productName || '-';
   const englishName = detail?.englishName || fallback.englishName || '-';
   const internalCode = detail?.internalCode || fallback.internalCode || '-';
   const sku = detail?.sku || fallback.sku || '-';
   return <>
-    <td className="haichuan-pin haichuan-pin-product"><span className="cell-ellipsis" title={productName}>{productName}</span></td>
+    <td className="haichuan-pin haichuan-pin-product"><span className="cell-ellipsis" title={productName}>{productName}</span>{issue && <strong className="review-reason">{issue}</strong>}</td>
     <td className="haichuan-pin haichuan-pin-english"><span className="cell-ellipsis" title={englishName}>{englishName}</span></td>
     <td className="haichuan-pin haichuan-pin-code"><span className="cell-ellipsis" title={internalCode}>{internalCode}</span></td>
     <td className="haichuan-pin haichuan-pin-sku"><span className="cell-ellipsis" title={sku}>{sku}</span></td>
@@ -136,6 +138,8 @@ export function HaichuanWorkflowPage({
   const [reviewDate, setReviewDate] = useState('');
   const [reviewNote, setReviewNote] = useState('');
   const [rejectionReason, setRejectionReason] = useState('');
+  const reviewCheck = useRef<HTMLDivElement>(null);
+  const [errorsOnly, setErrorsOnly] = useState(false);
   const [reviewDrafts, setReviewDrafts] = useState<ReviewDraft>({});
   const [quantityLot, setQuantityLot] = useState<HaichuanWarehouseLot | null>(null);
   const [quantityDraft, setQuantityDraft] = useState('');
@@ -202,6 +206,7 @@ export function HaichuanWorkflowPage({
 
   useEffect(() => {
     if (!activeBatch) return;
+    setErrorsOnly(false);
     setActiveBatchId(activeBatch.id);
     setReviewDate(activeBatch.containerDate);
     setReviewNote(activeBatch.note);
@@ -377,19 +382,27 @@ export function HaichuanWorkflowPage({
     setBatchNote('');
   }
 
+  const reviewRows = (activeBatch?.items ?? []).map(item => {
+    const draft = reviewDrafts[item.id] ?? {
+      cartons: item.requestedCartonCount, quantity: item.suggestedProductQuantity,
+      cbm: item.suggestedCbm, note: item.note,
+    };
+    return { item, draft, issue: reviewIssue(draft, temporary(item.id)) };
+  });
+  const invalidRows = reviewRows.filter(row => row.issue);
+
   async function reviewBatch(approve: boolean) {
     if (!activeBatch) return;
     if (!approve && !rejectionReason.trim()) {
       setMessage('退回时请填写退回原因。');
       return;
     }
-    const items = activeBatch.items.map((item) => {
-      const draft = reviewDrafts[item.id] ?? {
-        cartons: item.requestedCartonCount,
-        quantity: item.suggestedProductQuantity,
-        cbm: item.suggestedCbm,
-        note: item.note,
-      };
+    if (approve && invalidRows.length) {
+      setErrorsOnly(true);
+      requestAnimationFrame(() => reviewCheck.current?.scrollIntoView({ block: "center" }));
+      return;
+    }
+    const items = reviewRows.map(({ item, draft }) => {
       return {
         id: item.id,
         approvedCartonCount: Number(draft.cartons) || 0,
@@ -424,7 +437,7 @@ export function HaichuanWorkflowPage({
         lot.remainingCartonCount,
         Math.max(0, Math.trunc(Number(value) || 0)),
       );
-      const suggestion = calculateHaichuanLoadingSuggestion(lot, cartons);
+      const suggestion = cartons === 0 ? { productQuantity: 0, cbm: 0 } : calculateHaichuanLoadingSuggestion(lot, cartons);
       setReviewDrafts((current) => {
         const existing = current[item.id] ?? {
           cartons: item.requestedCartonCount,
@@ -825,14 +838,19 @@ export function HaichuanWorkflowPage({
                 <label>审核备注<input value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} /></label>
                 <label>退回原因<input value={rejectionReason} onChange={(event) => setRejectionReason(event.target.value)} /></label>
               </div>
+              {(invalidRows.length > 0 || errorsOnly) && <div ref={reviewCheck} className="review-check">
+                <span role="status">{invalidRows.length ? `有 ${invalidRows.length} 项异常，请修正后再确认装柜` : '异常已修正，请核对整批明细'}</span>
+                <button type="button" aria-pressed={errorsOnly} onClick={() => setErrorsOnly(!errorsOnly)}>
+                  {errorsOnly ? '显示全部' : '只看异常'}
+                </button>
+              </div>}
               <div className="table-wrap haichuan-table-wrap"><table className="haichuan-table">
                 <thead><tr><th className="haichuan-pin haichuan-pin-product">{labels.productName}</th><th className="haichuan-pin haichuan-pin-english">英文名称</th><th className="haichuan-pin haichuan-pin-code">{labels.internalCode}</th><th className="haichuan-pin haichuan-pin-sku">{labels.sku}</th><th>申报装柜件数</th><th>最终装柜件数</th><th>系统数量</th><th>最终装柜数量</th><th>系统 CBM</th><th>最终 CBM</th><th>{labels.note}</th></tr></thead>
-                <tbody>{activeBatch.items.map((item) => {
-                  const draft = reviewDrafts[item.id] ?? { cartons: item.requestedCartonCount, quantity: item.suggestedProductQuantity, cbm: item.suggestedCbm, note: item.note };
+                <tbody>{(errorsOnly && invalidRows.length ? invalidRows : reviewRows).map(({ item, draft, issue }) => {
                   const lot = data.warehouseLots.find((candidate) => candidate.id === item.warehouseLotId);
                   const mainDetail = mainProductDetail(item.productDetails);
                   return <Fragment key={item.id}>
-                    <tr>{productCells(mainDetail, { productName: item.productName, internalCode: item.internalCode, sku: item.sku })}<td>{item.requestedCartonCount}</td><td><input type="number" min="0" max={lot?.remainingCartonCount} step="1" value={draft.cartons} onChange={(event) => patchReview(item, 'cartons', event.target.value)} /></td>{temporary(item.id) ? <td colSpan={4}>待认领后补齐</td> : <><td>{valueText(item.suggestedProductQuantity)}{item.isEstimated ? '（系统估算）' : ''}</td><td><input type="number" min="0" value={draft.quantity} onChange={(event) => patchReview(item, 'quantity', event.target.value)} /></td><td>{valueText(item.suggestedCbm)}</td><td><input type="number" min="0" step="0.0001" value={draft.cbm} onChange={(event) => patchReview(item, 'cbm', event.target.value)} /></td></>}<td><input value={draft.note} onChange={(event) => patchReview(item, 'note', event.target.value)} /></td></tr>
+                    <tr className={issue ? "review-error" : undefined}>{productCells(mainDetail, { productName: item.productName, internalCode: item.internalCode, sku: item.sku }, issue)}<td>{item.requestedCartonCount}</td><td><input type="number" min="0" max={lot?.remainingCartonCount} step="1" value={draft.cartons} onChange={(event) => patchReview(item, 'cartons', event.target.value)} /></td>{temporary(item.id) ? <td colSpan={4}>待认领后补齐</td> : <><td>{valueText(item.suggestedProductQuantity)}{item.isEstimated ? '（系统估算）' : ''}</td><td><input type="number" min="0" value={draft.quantity} onChange={(event) => patchReview(item, 'quantity', event.target.value)} /></td><td>{valueText(item.suggestedCbm)}</td><td><input type="number" min="0" step="0.0001" value={draft.cbm} onChange={(event) => patchReview(item, 'cbm', event.target.value)} /></td></>}<td><input value={draft.note} onChange={(event) => patchReview(item, 'note', event.target.value)} /></td></tr>
                     {mixedProductDetails(item.productDetails).map((detail) => <tr className="mixed-child-row" key={`${item.id}:${detail.id}`}>
                       {productCells(detail, { productName: item.productName, internalCode: item.internalCode, sku: item.sku })}<td /><td /><td>{valueText(detail.quantity)}</td><td /><td>{valueText(detail.totalCbm)}</td><td /><td>{mixedNote(detail)}</td>
                     </tr>)}
