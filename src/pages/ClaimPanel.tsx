@@ -1,3 +1,4 @@
+import { mapInbound } from '../utils/haichuanStorage';
 import { ReceiptPhoto } from './ReceiptPhoto';
 import { useEffect, useRef, useState } from 'react';
 import * as XLSX from 'xlsx-js-style';
@@ -174,7 +175,22 @@ function ClaimForm({ receipt: r, approved, data, onRefresh }: Pick<Props, 'data'
   const candidates = data.inboundItems.filter(i => i.status === 'pending_receipt' && !i.actualReceivedCartonCount && (!r.inbound_id || r.inbound_id === i.id) &&
     [i.purchaseRecordId, i.sku, i.productName, i.internalCode, i.manufacturerName].join(' ').toUpperCase().includes(search.trim().toUpperCase()))
     .sort((a, b) => Number(sameSku(b.sku)) - Number(sameSku(a.sku)));
-  const item = candidates.find(i => i.id === selection);
+  const selected = candidates.find(i => i.id === selection);
+  const [preview, setPreview] = useState<ReturnType<typeof mapInbound>>();
+  useEffect(() => {
+    setPreview(undefined);
+    if (!selected || !supabase) return;
+    let active = true;
+    setMessage('正在核对购货单…');
+    void supabase.rpc('hc_claim_preview', { p_inbound_id: selected.id }).then(({ data, error }) => {
+      if (!active) return;
+      if (error || !data) return setMessage(error ? formatErrorMessage(error) : '未找到购货单');
+      setPreview(mapInbound(data));
+      setMessage('');
+    });
+    return () => { active = false; };
+  }, [selected]);
+  const item = selected && preview?.id === selected.id ? preview : undefined;
   const total = item?.purchaseTotalQuantity || 0;
   const units = item?.declaredUnitsPerCarton || 0;
   const diff = r.cartons - (item?.declaredTotalCartonCount || 0);
@@ -193,13 +209,16 @@ function ClaimForm({ receipt: r, approved, data, onRefresh }: Pick<Props, 'data'
   async function submit() {
     if (busy || done || !item || warning) return;
     const action = r.reserved ? '登记意向，审核结束后重新校验' : '按实收件数完成入仓并分配全部采购数量';
-    if (!window.confirm(`${action}？\n条码 ${r.barcode} → SKU ${item.sku}\n采购单 ${item.purchaseRecordId}\n实收 ${r.cartons} 件，申报 ${item.declaredTotalCartonCount} 件，产品共 ${total} 个。`)) return;
+    if (!window.confirm(`${action}？\n条码 ${r.barcode} → SKU ${item.sku}\n采购单 ${item.purchaseRecordId}\n实收 ${r.cartons} 件，申报 ${item.declaredTotalCartonCount} 件，产品共 ${total} 个，${item.declaredTotalCbm} CBM。`)) return;
     setBusy(true);
     setMessage('');
     try {
       if (!supabase) throw new Error('未连接到数据库');
       const result = await supabase.rpc('hc_claim', {
-        p_receipt_id: r.id, p_inbound_id: item.id, p_quantities: r.reserved ? {} : quantities
+        p_receipt_id: r.id, p_inbound_id: item.id, p_quantities: {
+          ...(r.reserved ? {} : quantities),
+          _order: [total, item.declaredTotalCbm, item.declaredTotalCartonCount, units, item.declaredTailQuantity],
+        }
       });
       if (result.error) throw result.error;
       setDone(true);
@@ -224,7 +243,7 @@ function ClaimForm({ receipt: r, approved, data, onRefresh }: Pick<Props, 'data'
     </div>
     {item && <>
       <div>{item.internalCode} · {item.manufacturerName} · {item.purchaseNote}</div>
-      <div>实收比申报 {diff > 0 ? '多' : diff < 0 ? '少' : '相差'} {Math.abs(diff)} 件 · 采购共 {total} 个 · 每件 {units} 个 · 尾箱 {item.declaredTailQuantity} 个</div>
+      <div>实收比申报 {diff > 0 ? '多' : diff < 0 ? '少' : '相差'} {Math.abs(diff)} 件 · 采购共 {total} 个 · 每件 {units} 个 · 尾箱 {item.declaredTailQuantity} 个 · {item.declaredTotalCbm} CBM</div>
       {r.reserved ? <p>审核后按最终去向重新核对分配。</p> : <>
         {approved.map(a => <label key={a.id}>
           {data.loadingBatches.find(b => b.id === a.batch_id)?.containerDate} · {a.batch_id}（{a.approved} 件）产品数量

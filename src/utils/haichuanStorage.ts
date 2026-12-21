@@ -57,7 +57,7 @@ function productDetailsValue(value: unknown): HaichuanProductDetail[] {
   });
 }
 
-function mapInbound(row: Record<string, unknown>): HaichuanInboundItem {
+export function mapInbound(row: Record<string, unknown>): HaichuanInboundItem {
   return {
     id: textValue(row.id),
     purchaseRecordId: textValue(row.purchase_record_id),

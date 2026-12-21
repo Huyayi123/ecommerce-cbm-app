@@ -382,12 +382,22 @@ export function HaichuanWorkflowPage({
     setBatchNote('');
   }
 
+  const registered = new Map(receipts.filter(r => !r.claimed_at && r.inbound_id && r.reserved > 0)
+    .map(r => [r.id, data.inboundItems.find(i => i.id === r.inbound_id)]));
+  function orderEstimate(item: HaichuanLoadingItem, cartons: number) {
+    const order = temporary(item.id) && registered.get(item.warehouseLotId);
+    if (!order || !order.declaredTotalCartonCount) return null;
+    return {
+      quantity: cartons * order.declaredUnitsPerCarton,
+      cbm: Number((order.declaredTotalCbm * cartons / order.declaredTotalCartonCount).toFixed(8)),
+    };
+  }
   const reviewRows = (activeBatch?.items ?? []).map(item => {
     const draft = reviewDrafts[item.id] ?? {
       cartons: item.requestedCartonCount, quantity: item.suggestedProductQuantity,
       cbm: item.suggestedCbm, note: item.note,
     };
-    return { item, draft, issue: reviewIssue(draft, temporary(item.id)) };
+    return { item, draft, estimate: orderEstimate(item, draft.cartons), issue: reviewIssue(draft, temporary(item.id)) };
   });
   const invalidRows = reviewRows.filter(row => row.issue);
 
@@ -541,17 +551,17 @@ export function HaichuanWorkflowPage({
 
   function exportReviewBatch() {
     if (!activeBatch) return;
-    const rows = activeBatch.items.flatMap((item) => {
-      const draft = reviewDrafts[item.id] ?? { cartons: item.requestedCartonCount, quantity: item.suggestedProductQuantity, cbm: item.suggestedCbm, note: item.note };
+    const rows = reviewRows.flatMap(({ item, draft, estimate }) => {
+      const suggested = orderEstimate(item, item.requestedCartonCount);
       const fallback = { productName: item.productName, internalCode: item.internalCode, sku: item.sku };
       const mainRow = {
         ...productExportValues(mainProductDetail(item.productDetails), fallback),
         申报装柜件数: item.requestedCartonCount,
         最终装柜件数: draft.cartons,
-        系统数量: temporary(item.id) ? '待补' : item.suggestedProductQuantity,
-        最终装柜数量: temporary(item.id) ? '待补' : draft.quantity,
-        '系统 CBM': temporary(item.id) ? '待补' : item.suggestedCbm,
-        '最终 CBM': temporary(item.id) ? '待补' : draft.cbm,
+        系统数量: temporary(item.id) ? suggested?.quantity ?? '待补' : item.suggestedProductQuantity,
+        最终装柜数量: temporary(item.id) ? estimate?.quantity ?? '待补' : draft.quantity,
+        '系统 CBM': temporary(item.id) ? suggested?.cbm ?? '待补' : item.suggestedCbm,
+        '最终 CBM': temporary(item.id) ? estimate?.cbm ?? '待补' : draft.cbm,
         备注: draft.note,
       };
       const mixedRows = mixedProductDetails(item.productDetails).map((detail) => ({
@@ -846,11 +856,13 @@ export function HaichuanWorkflowPage({
               </div>}
               <div className="table-wrap haichuan-table-wrap"><table className="haichuan-table">
                 <thead><tr><th className="haichuan-pin haichuan-pin-product">{labels.productName}</th><th className="haichuan-pin haichuan-pin-english">英文名称</th><th className="haichuan-pin haichuan-pin-code">{labels.internalCode}</th><th className="haichuan-pin haichuan-pin-sku">{labels.sku}</th><th>申报装柜件数</th><th>最终装柜件数</th><th>系统数量</th><th>最终装柜数量</th><th>系统 CBM</th><th>最终 CBM</th><th>{labels.note}</th></tr></thead>
-                <tbody>{(errorsOnly && invalidRows.length ? invalidRows : reviewRows).map(({ item, draft, issue }) => {
+                <tbody>{(errorsOnly && invalidRows.length ? invalidRows : reviewRows).map(({ item, draft, issue, estimate }) => {
                   const lot = data.warehouseLots.find((candidate) => candidate.id === item.warehouseLotId);
                   const mainDetail = mainProductDetail(item.productDetails);
                   return <Fragment key={item.id}>
-                    <tr className={issue ? "review-error" : undefined}>{productCells(mainDetail, { productName: item.productName, internalCode: item.internalCode, sku: item.sku }, issue)}<td>{item.requestedCartonCount}</td><td><input type="number" min="0" max={lot?.remainingCartonCount} step="1" value={draft.cartons} onChange={(event) => patchReview(item, 'cartons', event.target.value)} /></td>{temporary(item.id) ? <td colSpan={4}>待认领后补齐</td> : <><td>{valueText(item.suggestedProductQuantity)}{item.isEstimated ? '（系统估算）' : ''}</td><td><input type="number" min="0" value={draft.quantity} onChange={(event) => patchReview(item, 'quantity', event.target.value)} /></td><td>{valueText(item.suggestedCbm)}</td><td><input type="number" min="0" step="0.0001" value={draft.cbm} onChange={(event) => patchReview(item, 'cbm', event.target.value)} /></td></>}<td><input value={draft.note} onChange={(event) => patchReview(item, 'note', event.target.value)} /></td></tr>
+                    <tr className={issue ? "review-error" : undefined}>{productCells(mainDetail, { productName: item.productName, internalCode: item.internalCode, sku: item.sku }, issue)}<td>{item.requestedCartonCount}</td><td><input type="number" min="0" max={lot?.remainingCartonCount} step="1" value={draft.cartons} onChange={(event) => patchReview(item, 'cartons', event.target.value)} /></td>{temporary(item.id) ? <td colSpan={4}>{estimate
+                      ? `已登记 · 预计 ${estimate.quantity} 个 / ${estimate.cbm} CBM，审核后入账`
+                      : '待认领后补齐'}</td> : <><td>{valueText(item.suggestedProductQuantity)}{item.isEstimated ? '（系统估算）' : ''}</td><td><input type="number" min="0" value={draft.quantity} onChange={(event) => patchReview(item, 'quantity', event.target.value)} /></td><td>{valueText(item.suggestedCbm)}</td><td><input type="number" min="0" step="0.0001" value={draft.cbm} onChange={(event) => patchReview(item, 'cbm', event.target.value)} /></td></>}<td><input value={draft.note} onChange={(event) => patchReview(item, 'note', event.target.value)} /></td></tr>
                     {mixedProductDetails(item.productDetails).map((detail) => <tr className="mixed-child-row" key={`${item.id}:${detail.id}`}>
                       {productCells(detail, { productName: item.productName, internalCode: item.internalCode, sku: item.sku })}<td /><td /><td>{valueText(detail.quantity)}</td><td /><td>{valueText(detail.totalCbm)}</td><td /><td>{mixedNote(detail)}</td>
                     </tr>)}
