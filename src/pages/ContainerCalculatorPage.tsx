@@ -1,3 +1,4 @@
+import { purchaseSaveMessage } from '../utils/errors';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PurchaseUploader } from '../components/PurchaseUploader';
 import { ResultsTable } from '../components/ResultsTable';
@@ -252,7 +253,7 @@ export function ContainerCalculatorPage({
       setCreateMessage(`已生成 ${records.length} 条采购任务。`);
     } catch (error) {
       console.error(error);
-      setCreateMessage(error instanceof Error ? error.message : '生成采购任务失败，请稍后重试。');
+      setCreateMessage(purchaseSaveMessage(error));
     } finally {
       isCreatingTasksRef.current = false;
       setIsCreatingTasks(false);

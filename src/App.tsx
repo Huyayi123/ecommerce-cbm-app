@@ -60,7 +60,7 @@ import {
   upsertPurchaseRecords,
 } from './utils/cloudStorage';
 import { autoClaimReceipts, confirmHaichuanReceipt, createHaichuanInboundItems, deleteHaichuanWarehouseLot, deletePendingHaichuanInboundItems, fetchHaichuanData, reviewHaichuanLoadingBatch, submitHaichuanLoadingBatch, syncApprovedHaichuanLoadingItems, syncPendingHaichuanInboundItems, updateHaichuanWarehouseQuantity } from './utils/haichuanStorage';
-import { formatErrorMessage } from './utils/errors';
+import { formatErrorMessage, purchaseSaveMessage } from './utils/errors';
 import { applyApprovedLogisticsBatch } from './utils/logistics';
 import { canDelete, canEdit } from './utils/permissions';
 import { shouldDeletePendingHaichuanInbound } from './utils/purchasePoolFlows';
@@ -644,7 +644,7 @@ function App() {
       openPage('my-orders');
     } catch (error) {
       console.error(error);
-      setStatusMessage(`采购记录保存失败：${formatErrorMessage(error)}`);
+      setStatusMessage(purchaseSaveMessage(error));
       throw error;
     }
   }
