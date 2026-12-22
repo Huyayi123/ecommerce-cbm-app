@@ -72,3 +72,16 @@ for(const [limit,auto,expectedLimit,allowed,mode='5'] of [[5,false,5,true],[null
  assert.equal(out.code,allowed?200:409);assert.equal(starts,allowed?1:0);
 }
 console.log('PASS: server scope locks require matching five/all database and request modes with automatic sync disabled.');
+
+for (const [scope,rpcName] of [['purchase_pool','start_alibaba_pool_sync_v2'],['all','start_alibaba_sync_v2']]) {
+ const out=response();let called=false;
+ await createAlibabaSyncHandler({env,fetcher:async(url,init)=>{
+ const path=new URL(String(url)).pathname;
+ if(path.endsWith('/auth/v1/user'))return Response.json({id:uid});
+ if(path.endsWith('/alibaba_logistics_users'))return Response.json([{user_id:uid,enabled:true,logistics_role:'admin'}]);
+ if(path.endsWith('/alibaba_sync_policy_v2'))return Response.json({protocol:2,fulfillmentProtocol:1,manualEnabled:true,recordLimit:5,autoEnabled:false});
+ assert.ok(path.endsWith('/'+rpcName));called=true;return Response.json({protocol:2,runId,state:'running',recordLimit:5});
+ }})({method:'POST',headers:{'content-type':'application/json',authorization:'Bearer fake'},body:{action:'start',expectedRecordLimit:5,scope}},out);
+ assert.equal(out.code,200);assert.equal(called,true);
+}
+console.log('PASS: pool and global requests route to separate authorized RPCs');

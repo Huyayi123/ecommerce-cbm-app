@@ -645,7 +645,7 @@ export function PurchasePoolPage({
           <p>buyer 提交后的订单先进入这里；分配物流商确认装柜，admin 审核通过后才进入采购 / 在途库存。</p>
         </div>
         <div className="export-actions">
-          {alibabaLogisticsEnabled && logistics.canRefreshAll && <RefreshAllAlibabaLogistics onUpdated={logistics.reload}/>}
+          {alibabaLogisticsEnabled && logistics.canRefreshAll && <RefreshAllAlibabaLogistics scope="purchase_pool" onUpdated={logistics.reload}/>}
           <button type="button" onClick={() => exportPurchaseRecords(submittedRecords, 'xlsx', '采购订单池', skuItems)} disabled={submittedRecords.length === 0}>导出池中订单</button>
           <button type="button" onClick={() => exportBatchPurchaseOrder(submittedRecords, 'xlsx')} disabled={submittedRecords.length === 0}>导出本池订货表</button>
         </div>

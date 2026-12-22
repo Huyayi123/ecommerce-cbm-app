@@ -57,6 +57,7 @@ export function createAlibabaSyncHandler({env=process.env,fetcher=fetch,query=qu
         await rpc('continue_alibaba_sync_v2',{p_run:batch.runId,p_claim:batch.claimId});
         return response.status(200).json({ok:true});
       }
+      if(body.scope!==undefined&&!['all','purchase_pool'].includes(body.scope))throw new AlibabaError('INVALID_INPUT',400);
       const ctx=await authorizeAdmin(request,env,fetcher,['owner','admin','buyer']);
       if(body.action==='start'){
         if(body.expectedRecordLimit!==null&&body.expectedRecordLimit!==5)throw new AlibabaError('INVALID_INPUT',400);
@@ -65,12 +66,12 @@ export function createAlibabaSyncHandler({env=process.env,fetcher=fetch,query=qu
         if(policy.manualEnabled!==true)throw new AlibabaError('SYNC_PAUSED',503);
         if(env.ALIBABA_BATCH_PILOT_LIMIT==='5'&&(body.expectedRecordLimit!==5||policy.recordLimit!==5||policy.autoEnabled!==false))throw new AlibabaError('SYNC_MODE_CHANGED',409);
         if(env.ALIBABA_BATCH_PILOT_LIMIT==='all'&&(body.expectedRecordLimit!==null||policy.recordLimit!==null||policy.autoEnabled!==false))throw new AlibabaError('SYNC_MODE_CHANGED',409);
-        const run=await rpc('start_alibaba_sync_v2',{p_actor:ctx.userId,p_expected_limit:body.expectedRecordLimit});
+        const run=await rpc(body.scope==='purchase_pool'?'start_alibaba_pool_sync_v2':'start_alibaba_sync_v2',{p_actor:ctx.userId,p_expected_limit:body.expectedRecordLimit});
         if(run?.protocol!==2||!uuid(run.runId))throw new AlibabaError('SYNC_REJECTED',409);
         return response.status(200).json({ok:true,runId:run.runId,state:run.state,recordLimit:run.recordLimit??null});
       }
       if(body.action==='status'&&uuid(body.runId)){
-        const progress=await rpc('alibaba_sync_progress_v2',{p_actor:ctx.userId,p_run:body.runId});
+        const progress=await rpc(body.scope==='purchase_pool'?'alibaba_pool_sync_progress_v2':'alibaba_sync_progress_v2',{p_actor:ctx.userId,p_run:body.runId});
         if(progress?.protocol!==2)throw new AlibabaError('BATCH_SYNC_NOT_INSTALLED',503);
         return response.status(200).json({ok:true,state:progress.state,recordLimit:progress.recordLimit??null,stopReason:progress.stopReason??null,total:progress.total,success:progress.success,failed:progress.failed,skipped:progress.skipped});
       }

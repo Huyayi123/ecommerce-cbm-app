@@ -15,7 +15,7 @@ const states=[
   {state:'running',recordLimit:5,total:2,success:1,failed:0,skipped:0},
   {state:'complete',recordLimit:5,total:2,success:1,failed:1,skipped:0},
 ];
-const dependencies={alive,document:page,timer:{current:null},running,
+const dependencies={scope:"purchase_pool",alive,document:page,timer:{current:null},running,
   activeRun:{current:'run'},owner:{current:'user'},failures:{current:0},saveAlibabaRun:()=>{},setRecoverable:()=>{},
   ALIBABA_PROGRESS_INTERVAL_MS:helper.ALIBABA_PROGRESS_INTERVAL_MS,
   progressTracker:{current:helper.createAlibabaProgressTracker()},
