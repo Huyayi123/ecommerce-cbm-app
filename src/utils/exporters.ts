@@ -97,17 +97,6 @@ function barcodeFor(sku: string): string {
   return trimmed && trimmed.toUpperCase() !== 'NEW' ? trimmed : 'New Product';
 }
 
-function quantityFormula(cartonCount: number | null, unitsPerCarton: number | null, tailQuantity: number): string {
-  const cartons = cartonCount ?? 0;
-  const units = unitsPerCarton ?? 0;
-  const tail = tailQuantity ?? 0;
-  if (cartons > 0 && units > 0) {
-    const total = cartons * units + tail;
-    return tail > 0 ? `${cartons}×${units}+1×${tail}=${total}PCS` : `${cartons}×${units}=${total}PCS`;
-  }
-  return tail > 0 ? `${tail}PCS` : '';
-}
-
 function excelFormulaText(value: string): string {
   return value.replace(/"/g, '""');
 }
@@ -894,58 +883,41 @@ export function exportInspectionChecklist(records: PurchaseRecord[], format: Exp
     { s: { r: 2, c: 6 }, e: { r: 2, c: 7 } },
     { s: { r: 4, c: 3 }, e: { r: 4, c: 4 } },
   ];
-  let serial = 1;
+  const items: { sku: string; product: string; quantity: number }[] = [];
+  const bySku = new Map<string, (typeof items)[number]>();
+  function addItem(sku: string, product: string, quantity: number) {
+    const key = skuKey(sku);
+    const existing = bySku.get(key);
+    if (existing) {
+      existing.quantity += quantity;
+      return;
+    }
+    const item = { sku, product, quantity };
+    items.push(item);
+    // NEW is a placeholder shared by unrelated products.
+    if (key && key !== 'NEW') bySku.set(key, item);
+  }
 
   for (const record of records) {
     const normalized = withPurchaseTotals(record);
-    const baseQuantityText = quantityFormula(normalized.cartonCount, normalized.unitsPerCarton, normalized.tailQuantity);
-    const hasBaseCartons = Boolean(baseQuantityText);
-    if (hasBaseCartons || normalized.mixedGroups.length === 0) {
-      rows.push([
-        serial,
-        englishNameFor(normalized),
-        barcodeFor(normalized.sku),
-        baseQuantityText || `${effectivePurchaseQuantity(normalized)}PCS`,
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        storageLocationFor(normalized.sku),
-        '',
-      ]);
-      serial += 1;
+    const { cartonCount, unitsPerCarton, tailQuantity, mixedGroups } = normalized;
+    const packed = (cartonCount ?? 0) * (unitsPerCarton ?? 0) + tailQuantity;
+    if (packed > 0 || mixedGroups.length === 0) {
+      addItem(normalized.sku, englishNameFor(normalized), packed || effectivePurchaseQuantity(normalized));
     }
-
-    for (const group of normalized.mixedGroups) {
-      const mixedStartRow = rows.length;
-      const lines = group.lines.filter((line) => line.quantity > 0);
-      for (const line of lines) {
-        rows.push([
-          serial,
-          lineProductFor(line),
-          barcodeFor(line.sku),
-          `${line.quantity}PCS`,
-          '',
-          '',
-          '',
-          '',
-          '',
-          '',
-          storageLocationFor(line.sku),
-          '',
-        ]);
-        serial += 1;
-      }
-      if (lines.length > 0) {
-        rows[mixedStartRow][4] = group.cartonCount || '';
-        if (lines.length > 1) {
-          merges.push({ s: { r: mixedStartRow, c: 4 }, e: { r: rows.length - 1, c: 4 } });
-        }
+    for (const group of mixedGroups) {
+      for (const line of group.lines) {
+        if (line.quantity > 0) addItem(line.sku, lineProductFor(line), line.quantity);
       }
     }
   }
+
+  items.forEach(({ sku, product, quantity }, index) => {
+    rows.push([
+      index + 1, product, barcodeFor(sku), quantity + 'PCS',
+      '', '', '', '', '', '', storageLocationFor(sku), '',
+    ]);
+  });
 
   const worksheet = XLSX.utils.aoa_to_sheet(rows);
   worksheet['!merges'] = merges;
