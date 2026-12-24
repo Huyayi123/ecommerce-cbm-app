@@ -47,6 +47,7 @@ export function buildCommissionRun(input: {
   }>();
 
   for (const sale of input.sales) {
+    if (sale.saleStatus?.trim().toLowerCase() === 'returned') continue;
     const sku = sale.sku.trim();
     if (!sku) continue;
     if (input.includedSkuKeys && !input.includedSkuKeys.has(key(sku))) continue;
