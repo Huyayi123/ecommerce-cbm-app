@@ -3,6 +3,9 @@ import type { PurchaseRecord } from '../types';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 import { CANONICAL_SHOP_NAMES } from '../utils/shops';
+import { UnmatchedNewPurchases } from './UnmatchedNewPurchases';
+import { SmallStoreListings, type SmallStoreBinding } from './SmallStoreListings';
+import { MainStoreListings } from './MainStoreListings';
 import './new-product-launch.css';
 
 type Launch = {
@@ -24,7 +27,12 @@ export function NewProductLaunchPage({ userId, admin, purchaseRecords, onRefresh
 }) {
   const [inboundDetails, setInboundDetails] = useState<Record<string, InboundDetails>>({});
   const [editingInbound, setEditingInbound] = useState<PurchaseRecord | null>(null);
-  const [view, setView] = useState<"list" | "add" | "barcode" | "inbound-edit">("list");
+  const [view, setView] = useState<"unmatched" | "small-store" | "main-store" | "list" | "add" | "barcode" | "inbound-edit">("unmatched");
+  const [verifiedMainPurchases, setVerifiedMainPurchases] = useState<string[]>([]);
+  const [bindings, setBindings] = useState<SmallStoreBinding[]>([]);
+  const [bindingError, setBindingError] = useState('');
+  const [bindingsReady, setBindingsReady] = useState(false);
+  const bindingRequest = useRef(0);
   const [rows, setRows] = useState<Launch[]>([]);
   const requestNumber = useRef(0);
   const [search, setSearch] = useState('');
@@ -38,6 +46,43 @@ export function NewProductLaunchPage({ userId, admin, purchaseRecords, onRefresh
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<{ row: Launch; action: Action } | null>(null);
   const [history, setHistory] = useState<Array<{ action: string; actor: string; reason: string; created_at: string; before_change: Launch; after_change: Launch }> | null>(null);
+
+  const reloadBindings = useCallback(async () => {
+    if (!supabase) return;
+    const request = ++bindingRequest.current;
+    const active: SmallStoreBinding[] = [];
+    const size = 250;
+    for (let offset = 0; ; offset += size) {
+      const result = await supabase.from('new_product_small_store_bindings')
+        .select('id,purchase_id,offer_id,bound_by').is('revoked_at', null).order('id').range(offset, offset + size - 1);
+      if (request !== bindingRequest.current) return;
+      if (result.error) {
+        setBindingError(result.error.message);
+        return;
+      }
+      active.push(...result.data);
+      if (result.data.length < size) break;
+    }
+    setBindings(active);
+    setBindingError('');
+    setBindingsReady(true);
+  }, []);
+  useEffect(() => { void reloadBindings(); }, [reloadBindings]);
+
+  const reloadMainMatches = useCallback(async () => {
+    if (!supabase) return;
+    const matches: string[] = [];
+    const size = 250;
+    for (let offset = 0; ; offset += size) {
+      const result = await supabase.from('new_product_main_store_listings').select('purchase_id')
+        .is('revoked_at', null).not('verified_at', 'is', null).order('id').range(offset, offset + size - 1);
+      if (result.error) return;
+      matches.push(...result.data.map((row) => row.purchase_id));
+      if (result.data.length < size) break;
+    }
+    setVerifiedMainPurchases(matches);
+  }, []);
+  useEffect(() => { void reloadMainMatches(); }, [reloadMainMatches]);
 
   const load = useCallback(async () => {
     if (!supabase) return;
@@ -202,10 +247,18 @@ export function NewProductLaunchPage({ userId, admin, purchaseRecords, onRefresh
   return <section className="launch-page">
     <h1>New Product Launch</h1>
     <nav className="launch-tabs" aria-label="新品管理">
+      <button type="button" disabled={busy} aria-pressed={view === "unmatched"} onClick={() => setView("unmatched")}>待匹配新品</button>
+      <button type="button" disabled={busy} aria-pressed={view === "small-store"} onClick={() => setView("small-store")}>小店铺新品</button>
+      <button type="button" disabled={busy} aria-pressed={view === "main-store"} onClick={() => setView("main-store")}>大店铺上新</button>
+      <button type="button" disabled={busy} aria-pressed={view === "barcode"} onClick={() => { setView("barcode"); setEditing(null); setError(""); }}>入仓码生成</button>
+    </nav>
+    <div className="launch-filters" aria-label="旧版新品登记">
       <button type="button" disabled={busy} aria-pressed={view === "list"} onClick={() => { setView("list"); setEditing(null); setError(""); }}>新品列表</button>
       <button type="button" disabled={busy} aria-pressed={view === "add"} onClick={() => { setView("add"); setEditing(null); setError(""); }}>新增新品</button>
-      <button type="button" disabled={busy} aria-pressed={view === "barcode"} onClick={() => { setView("barcode"); setEditing(null); setError(""); }}>条形码生成</button>
-    </nav>
+    </div>
+    {view === "unmatched" && <UnmatchedNewPurchases records={purchaseRecords} bindings={bindings} verifiedMainPurchases={verifiedMainPurchases} bindingsReady={bindingsReady && !bindingError} refresh={async () => { await Promise.all([onRefreshPurchases(), reloadBindings(), reloadMainMatches()]); }} />}
+    {view === "small-store" && <SmallStoreListings records={purchaseRecords} bindings={bindings} bindingError={bindingError} reloadBindings={reloadBindings} userId={userId} admin={admin} />}
+    {view === "main-store" && <MainStoreListings records={purchaseRecords} admin={admin} userId={userId} onVerifiedChange={reloadMainMatches} />}
     {view === "barcode" && <BarcodeGenerator />}
     {view === "inbound-edit" && editingInbound && <div className="launch-card">
       <h2>修改新品资料</h2>

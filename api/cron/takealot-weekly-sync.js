@@ -446,6 +446,15 @@ async function runSync(request) {
     const url = new URL(request.url);
     const requestedStore = url.searchParams.get('store')?.trim();
     const stores = requestedStore ? [requestedStore] : DEFAULT_SYNC_STORES;
+    let smallStoreSync;
+    if (!requestedStore && cronSecret && process.env.TAKEALOT_SMALL_STORE_WEEKLY === 'true') {
+      try {
+        const { syncSmallStoreOffers } = await import('../sync-new-skus.js');
+        smallStoreSync = await syncSmallStoreOffers();
+      } catch (error) {
+        smallStoreSync = { ok: false, error: error.message };
+      }
+    }
     const results = [];
     const errors = [];
     const allSuggestions = [];

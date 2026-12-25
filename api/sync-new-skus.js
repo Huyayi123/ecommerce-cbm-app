@@ -1,4 +1,7 @@
 const DEFAULT_STORES = ['Bestby', 'Arfast', 'Aicom', 'MegaValue', 'KeepFit', 'Lifon', 'PatPaw'];
+const SMALL_STORES = ['MegaValue', 'KeepFit', 'PatPaw', 'Lifon'];
+const MAIN_STORES = ['Bestby', 'Arfast', 'Aicom'];
+const SMALL_STORE_START_DATE = '2026-12-18';
 
 function envStoreConfig() {
   try {
@@ -9,13 +12,15 @@ function envStoreConfig() {
   }
 }
 
-function apiKeyForStore(storeName) {
-  const config = envStoreConfig().find((item) => item && item.name === storeName);
+function apiKeyForStore(storeName, requireStoreKey = false) {
+  const config = envStoreConfig().find((item) => item && (
+    requireStoreKey ? String(item.name).trim().toLowerCase() === storeName.toLowerCase() : item.name === storeName
+  ));
   if (config?.apiKeyEnv && process.env[config.apiKeyEnv]) return process.env[config.apiKeyEnv];
   if (config?.apiKey) return config.apiKey;
   const storeSpecificEnv = `TAKEALOT_API_KEY_${storeName.replace(/[^a-z0-9]/gi, '_').toUpperCase()}`;
   if (process.env[storeSpecificEnv]) return process.env[storeSpecificEnv];
-  return process.env.TAKEALOT_API_KEY || '';
+  return requireStoreKey ? '' : process.env.TAKEALOT_API_KEY || '';
 }
 
 function rowsFromPayload(payload) {
@@ -161,7 +166,7 @@ async function fetchTakealotRows(storeName) {
     if (!upstream.ok) throw new Error(payload.message || payload.error || `Takealot API request failed: ${upstream.status}`);
     const pageRows = rowsFromPayload(payload);
     const payloadTotal = Number(payload?.total_results);
-    if (Number.isFinite(payloadTotal)) totalResults = payloadTotal;
+    if (payload?.total_results != null && Number.isFinite(payloadTotal)) totalResults = payloadTotal;
     pagesFetched = pageNumber;
 
     let newRowsOnPage = 0;
@@ -183,6 +188,106 @@ async function fetchTakealotRows(storeName) {
   }
 
   return { rows, disabledSkipped, totalResults, pagesFetched };
+}
+
+async function fetchSmallStoreRows(storeName) {
+  const apiKey = apiKeyForStore(storeName, true);
+  if (!apiKey) throw new Error(`Store ${storeName} has no Takealot API Key configured`);
+  const url = new URL(process.env.TAKEALOT_INVENTORY_PATH || '/v2/offers', process.env.TAKEALOT_API_BASE_URL || 'https://seller-api.takealot.com');
+  // The live v2 listing advances by five offers per page even when page_size is larger.
+  const pageSize = 5;
+  const maxPages = numberFromEnv('TAKEALOT_SMALL_STORE_MAX_PAGES', 300);
+  const headers = { Accept: 'application/json', Authorization: `Key ${apiKey}` };
+  async function fetchPage(number) {
+    const page = new URL(url);
+    page.searchParams.set('page_size', String(pageSize));
+    page.searchParams.set('page_number', String(number));
+    page.searchParams.set('sort_key', 'offer_id');
+    page.searchParams.set('sort_dir', 'asc');
+    const response = await fetch(page, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`Takealot page ${number} failed: HTTP ${response.status}`);
+    const payload = await response.json();
+    if (!Array.isArray(payload.offers) || !Number.isSafeInteger(payload.total_results) || payload.total_results < 0) {
+      throw new Error('Unexpected Takealot offer list response');
+    }
+    return payload;
+  }
+  const first = await fetchPage(1);
+  const pagesFetched = Math.max(1, Math.ceil(first.total_results / pageSize));
+  if (pagesFetched > maxPages) throw new Error(`Offer scan requires ${pagesFetched} pages, exceeding the configured limit`);
+  const rows = [...first.offers];
+  const concurrency = 4;
+  for (let start = 2; start <= pagesFetched; start += concurrency) {
+    const numbers = Array.from({ length: Math.min(concurrency, pagesFetched - start + 1) }, (_, index) => start + index);
+    const pages = await Promise.all(numbers.map(fetchPage));
+    for (const page of pages) {
+      if (page.total_results !== first.total_results) throw new Error('Takealot offer count changed during the scan');
+      rows.push(...page.offers);
+    }
+  }
+  const distinct = new Set(rows.map((row) => String(row?.offer_id ?? '').trim()));
+  if (rows.length !== first.total_results || distinct.size !== first.total_results || distinct.has('')) {
+    throw new Error('Offer scan contained duplicates or missing offers');
+  }
+  return { rows, pagesFetched };
+}
+
+function offerTimestamp(value) {
+  if (typeof value !== 'string') return null;
+  const match = value.trim().match(/^(\d{4}-\d{2}-\d{2})(?:[ T]([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(\.\d{1,3})?(Z|[+-]\d{2}:?\d{2})?)?$/);
+  if (!match) return null;
+  const [, date, hour = '00', minute = '00', second = '00', fraction = '', offset = '+02:00'] = match;
+  const midnight = new Date(date);
+  if (!Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== date) return null;
+  const timestamp = Date.parse(`${date}T${hour}:${minute}:${second}${fraction}${offset}`);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
+}
+
+export async function syncSmallStoreOffers({ store, dryRun = false } = {}) {
+  const selected = store ? SMALL_STORES.filter((name) => name.toLowerCase() === store.trim().toLowerCase()) : SMALL_STORES;
+  if (!selected.length) throw new Error('Unknown small store');
+  const cutoff = offerTimestamp(process.env.TAKEALOT_SMALL_STORE_FROM?.trim() || SMALL_STORE_START_DATE);
+  const createdField = process.env.TAKEALOT_SMALL_STORE_CREATED_FIELD?.trim() || 'date_created';
+  if (!cutoff || !createdField || !/^[a-zA-Z_]\w*$/.test(createdField)) {
+    throw new Error('Configure a valid TAKEALOT_SMALL_STORE_FROM and creation date field before syncing');
+  }
+
+  const stores = [];
+  for (const storeName of selected) {
+    try {
+      const { rows, pagesFetched } = await fetchSmallStoreRows(storeName);
+      const eligible = new Map();
+      let missingCreatedAt = 0;
+      for (const row of rows) {
+        const created = offerTimestamp(row?.[createdField]);
+        if (!created) {
+          missingCreatedAt++;
+          continue;
+        }
+        const sku = String(row?.sku ?? row?.seller_sku ?? row?.merchant_sku ?? row?.offer_sku ?? '').trim();
+        if (!sku || created < cutoff || (eligible.get(sku)?.offer_created_at ?? '') > created) continue;
+        eligible.set(sku, {
+          store_key: storeName.toLowerCase(),
+          sku,
+          product_name: titleFor(row) || null,
+          offer_created_at: created,
+        });
+      }
+      if (rows.length && missingCreatedAt === rows.length) throw new Error('Configured creation date not found in any offer');
+      const offers = [...eligible.values()];
+      if (!dryRun) {
+        for (let index = 0; index < offers.length; index += 200) {
+          await supabaseRequest('POST', 'new_product_small_store_offers?on_conflict=store_key,sku', offers.slice(index, index + 200), {
+            Prefer: 'resolution=merge-duplicates,return=minimal,missing=default',
+          });
+        }
+      }
+      stores.push({ store: storeName, pagesFetched, checked: rows.length, eligible: offers.length, missingCreatedAt });
+    } catch (error) {
+      stores.push({ store: storeName, error: error.message });
+    }
+  }
+  return { ok: stores.every((result) => !result.error), dryRun, cutoff, stores };
 }
 
 function skuInsertRow(row, storeName) {
@@ -333,7 +438,100 @@ function storesFromRequest(request) {
   return raw.split(',').map((store) => store.trim()).filter(Boolean);
 }
 
+async function launchPermission(authorization, roleCheck = 'is_admin') {
+  const secret = process.env.CRON_SECRET;
+  if (roleCheck === 'is_admin' && secret && authorization === `Bearer ${secret}`) return 200;
+  if (typeof authorization !== 'string' || !/^Bearer [^\s]+$/.test(authorization)) return 401;
+  const base = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  if (!base || !key) return 503;
+  try {
+    const url = new URL(`/rest/v1/rpc/${roleCheck}`, base);
+    if (url.protocol !== 'https:') return 503;
+    const result = await fetch(url, {
+      method: 'POST',
+      headers: { apikey: key, Authorization: authorization, 'Content-Type': 'application/json' },
+      body: '{}',
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (result.status === 401 || result.status === 403) return result.status;
+    if (!result.ok) return 503;
+    return await result.json() === true ? 200 : 403;
+  } catch {
+    return 503;
+  }
+}
+
+async function verifyMainStoreOffer(request, response) {
+  if (request.method !== 'POST') return response.status(405).json({ error: '请使用 POST。' });
+  const permission = await launchPermission(request.headers?.authorization, 'is_editor');
+  if (permission !== 200) return response.status(permission).json({ error: '无法验证上新操作权限。' });
+  const id = request.query?.listing;
+  if (typeof id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) {
+    return response.status(400).json({ error: '无效的上新记录。' });
+  }
+  try {
+    const table = 'new_product_main_store_listings';
+    const target = `id=eq.${id}&revoked_at=is.null`;
+    const [listing] = await supabaseRequest('GET', `${table}?${target}&select=store_key,sku,verified_at`) ?? [];
+    if (!listing) return response.status(404).json({ error: '上新记录不存在或已解除。' });
+    if (listing.verified_at) return response.status(200).json({ verified: true });
+    const store = MAIN_STORES.find((name) => name.toLowerCase() === listing.store_key);
+    const apiKey = store && apiKeyForStore(store, true);
+    if (!apiKey) return response.status(503).json({ error: '该大店铺尚未配置 Takealot API。' });
+    const url = new URL('/v2/offers/offer', process.env.TAKEALOT_API_BASE_URL || 'https://seller-api.takealot.com');
+    url.searchParams.set('identifier', `SKU${listing.sku}`);
+    const upstream = await fetch(url, {
+      headers: { Authorization: `Key ${apiKey}`, Accept: 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(12000),
+    });
+    if (upstream.status === 404) return response.status(200).json({ verified: false });
+    if (!upstream.ok) return response.status(502).json({ error: `Takealot 核对失败（HTTP ${upstream.status}），已保留待验证记录。` });
+    const offer = await upstream.json();
+    const offerId = String(offer?.offer_id ?? '').trim();
+    if (!offerId || String(offer?.sku ?? '').trim() !== listing.sku) {
+      return response.status(200).json({ verified: false });
+    }
+    const updated = await supabaseRequest('PATCH', `${table}?${target}&verified_at=is.null`, {
+      verified_at: new Date().toISOString(),
+      takealot_offer_id: offerId,
+    }, { Prefer: 'return=representation' });
+    if (!updated?.length) {
+      const [current] = await supabaseRequest('GET', `${table}?${target}&select=verified_at`) ?? [];
+      if (!current?.verified_at) return response.status(409).json({ error: '上新记录已变更，请刷新后核对。' });
+    }
+    return response.status(200).json({ verified: true });
+  } catch {
+    return response.status(502).json({ error: '暂时无法核对大店铺 SKU，记录仍可重试。' });
+  }
+}
+
 export default async function handler(request, response) {
+  if (request.query?.mode === 'verify-main-store-offer') return verifyMainStoreOffer(request, response);
+  if (request.query?.mode === 'small-store-offers') {
+    if (request.method !== 'POST') return response.status(405).json({ error: 'Method not allowed' });
+    const permission = await launchPermission(request.headers?.authorization);
+    if (permission !== 200) return response.status(permission).json({ error: {
+      401: '请重新登录后再同步。',
+      403: '只有管理员可以同步新品。',
+      503: '暂时无法验证管理员权限。',
+    }[permission] });
+    try {
+      const store = String(request.query?.store || '').trim();
+      if (!store && request.headers?.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+        return response.status(400).json({ error: '请选择要同步的店铺。' });
+      }
+      const result = await syncSmallStoreOffers({
+        store,
+        dryRun: request.query?.dryRun === '1',
+      });
+      return response.status(result.ok ? 200 : 502).json(result);
+    } catch (error) {
+      return response.status(400).json({ error: error.message });
+    }
+  }
   if (!['GET', 'POST'].includes(request.method || '')) {
     response.status(405).json({ error: 'Method not allowed' });
     return;
