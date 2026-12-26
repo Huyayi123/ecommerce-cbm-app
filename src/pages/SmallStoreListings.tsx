@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 import type { PurchaseRecord } from '../types';
 import { CANONICAL_SHOP_NAMES } from '../utils/shops';
+import { newProductLogisticsStatus, newProductPurchaseFields, shippedNewProductParents } from '../utils/newProductPurchase';
 
 export type SmallStoreBinding = { id: string; purchase_id: string; offer_id: string; bound_by: string };
-type Offer = { id: string; store_key: string; sku: string; product_name: string | null; offer_created_at: string | null };
+type Offer = { id: string; store_key: string; sku: string; product_name: string | null; offer_created_at: string | null; image_url: string | null };
 type SyncResult = { store: string; eligible?: number; missingCreatedAt?: number; error?: string };
 const smallStores = CANONICAL_SHOP_NAMES.filter((name) => ['megavalue', 'keepfit', 'patpaw', 'lifon'].includes(name.toLowerCase()));
 const pageSize = 25;
@@ -33,6 +34,7 @@ export function SmallStoreListings({ records, bindings, bindingError, reloadBind
   const [refreshVersion, setRefreshVersion] = useState(0);
   const byOffer = new Map(bindings.map((binding) => [binding.offer_id, binding]));
   const byPurchase = new Map(records.map((record) => [record.id, record]));
+  const shippedParents = useMemo(() => shippedNewProductParents(records), [records]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -41,7 +43,9 @@ export function SmallStoreListings({ records, bindings, bindingError, reloadBind
     setLoading(true);
     setQueryError('');
     async function load() {
-      let query = client.from('new_product_small_store_offers').select('*', { count: 'exact' });
+      let query = client.from('new_product_small_store_offers')
+        .select('id,store_key,sku,product_name,offer_created_at,image_url', { count: 'exact' })
+        .eq('is_not_buyable', true);
       if (store) query = query.eq('store_key', store);
       if (sku.trim()) query = query.eq('sku', sku.trim());
       const result = await query.order('store_key').order('sku').range(page * pageSize, (page + 1) * pageSize - 1);
@@ -156,14 +160,23 @@ export function SmallStoreListings({ records, bindings, bindingError, reloadBind
     {error && <p role="alert">{error}</p>}
     {!loading && !queryError && <p role="status">共 {count} 条{count === 0 && '，暂无同步商品'}</p>}
     {!loading && offers.length > 0 && <div className="launch-table launch-purchase-table"><table>
-      <thead><tr>{['店铺', 'SKU', '产品名称', '上新日期', '入仓码', '操作'].map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
+      <thead><tr>{['主图', '店铺', 'SKU', '产品名称', '上新日期', '入仓码', '采购单价', '采购数量', '物流状态', '操作'].map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
       <tbody>{offers.map((offer) => {
         const binding = byOffer.get(offer.id);
+        const purchase = binding && byPurchase.get(binding.purchase_id);
+        const fields = purchase && newProductPurchaseFields(purchase);
+        const imageUrl = [offer.image_url, purchase?.imageUrl].find((url) => url && /^https?:\/\//i.test(url));
         return <tr key={offer.id}>
+          <td>{imageUrl ? <a className="launch-thumbnail launch-offer-thumbnail" href={imageUrl} target="_blank" rel="noreferrer" aria-label={`查看 ${offer.sku} 主图`}>
+            <img src={imageUrl} alt={offer.product_name || offer.sku} loading="lazy" referrerPolicy="no-referrer" />
+          </a> : '—'}</td>
           <td>{smallStores.find((name) => name.toLowerCase() === offer.store_key)}</td>
           <td>{offer.sku}</td><td>{offer.product_name || '—'}</td>
           <td>{offer.offer_created_at ? new Date(offer.offer_created_at).toLocaleDateString('zh-CN', { timeZone: 'Africa/Johannesburg' }) : '—'}</td>
-          <td>{binding ? byPurchase.get(binding.purchase_id)?.sku || '已绑定' : '—'}</td>
+          <td>{binding ? purchase?.sku || '已绑定' : '—'}</td>
+          <td>{fields?.price ?? '—'}</td>
+          <td>{fields?.quantity ?? '—'}</td>
+          <td>{purchase ? newProductLogisticsStatus(purchase, shippedParents) : '—'}</td>
           <td>{binding
             ? (admin || binding.bound_by === userId) && <button type="button" disabled={busy || Boolean(bindingError)} onClick={() => void revoke(binding)}>解除绑定</button>
             : editing === offer.id

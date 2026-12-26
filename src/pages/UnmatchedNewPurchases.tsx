@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react';
 import type { PurchaseRecord } from '../types';
-import { effectivePurchaseQuantity } from '../utils/purchaseRecords';
+import { newProductLogisticsStages, newProductLogisticsStatus, newProductPurchaseFields, shippedNewProductParents } from '../utils/newProductPurchase';
 import type { SmallStoreBinding } from './SmallStoreListings';
 
 const chinaBuyers = new Set(['伍菊开', '梁潘', '黄柏钧']);
-const stages = ['已采购', '海川入库', '海运在途'] as const;
 const pageSize = 25;
 
 export function UnmatchedNewPurchases({ records, bindings, verifiedMainPurchases, bindingsReady, refresh }: {
@@ -24,20 +23,17 @@ export function UnmatchedNewPurchases({ records, bindings, verifiedMainPurchases
 
   const purchases = useMemo(() => {
     const matched = new Set([...verifiedMainPurchases, ...bindings.map((binding) => binding.purchase_id)]);
-    const shippedParents = new Set(records
-      .filter((record) => record.logisticsSourceRecordId && (record.status === 'in_transit' || record.status === 'arrived'))
-      .map((record) => record.logisticsSourceRecordId));
+    const shippedParents = shippedNewProductParents(records);
 
     return records
       .filter((record) => !matched.has(record.id) && /^new[0-9]{5}$/i.test(record.sku) && !record.logisticsSourceRecordId
         && record.status !== 'cancelled' && record.shopName.replace(/\s+/g, '').toLowerCase() !== 'muchbetter')
       .map((record) => {
         const buyer = record.buyerName.normalize('NFKC').replace(/\s+/g, '');
-        const shipped = shippedParents.has(record.id) || record.status === 'in_transit' || record.status === 'arrived';
         return {
           record,
           market: buyer ? chinaBuyers.has(buyer) ? '中国' : '南非' : '待确认',
-          stage: shipped ? stages[2] : record.poolStatus === 'haichuan_warehouse' ? stages[1] : stages[0],
+          stage: newProductLogisticsStatus(record, shippedParents),
         };
       })
       .sort((a, b) => b.record.purchaseDate.localeCompare(a.record.purchaseDate) || a.record.sku.localeCompare(b.record.sku));
@@ -77,7 +73,7 @@ export function UnmatchedNewPurchases({ records, bindings, verifiedMainPurchases
       </select>
       <select aria-label="到货进度" value={stage} onChange={(event) => { setStage(event.target.value); setPage(0); }}>
         <option value="">全部到货进度</option>
-        {stages.map((value) => <option key={value}>{value}</option>)}
+        {newProductLogisticsStages.map((value) => <option key={value}>{value}</option>)}
       </select>
       <button type="button" onClick={() => void reload()} disabled={refreshing}>{refreshing ? '刷新中…' : '刷新'}</button>
     </div>
@@ -88,15 +84,11 @@ export function UnmatchedNewPurchases({ records, bindings, verifiedMainPurchases
         <table>
           <thead><tr>{['入仓码', '产品名称', '采购人', '采购日期', '采购单价', '采购数量', '上新方式', '到货进度'].map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
           <tbody>{filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(({ record, market, stage }) => {
-            const lines = record.mixedGroups.flatMap((group) => group.lines);
-            const matching = lines.filter((line) => line.sku.trim().toLowerCase() === record.sku.trim().toLowerCase());
-            const line = matching.length === 1 ? matching[0] : undefined;
-            const unresolved = lines.length > 0 && !line;
+            const { name, price, quantity } = newProductPurchaseFields(record);
             return <tr key={record.id}>
-              <td>{record.sku}</td><td>{line?.productName || record.productName || record.englishName || '—'}</td>
+              <td>{record.sku}</td><td>{name}</td>
               <td>{record.buyerName || '—'}</td><td>{record.purchaseDate || '—'}</td>
-              <td>{unresolved ? '待核对' : `¥${(line?.purchasePrice ?? record.purchasePrice).toFixed(2)}`}</td>
-              <td>{unresolved ? '待核对' : line?.quantity ?? effectivePurchaseQuantity(record)}</td>
+              <td>{price}</td><td>{quantity}</td>
               <td>{market}</td><td>{stage}</td>
             </tr>;
           })}</tbody>

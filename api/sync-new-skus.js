@@ -1,3 +1,5 @@
+import { availabilityStatusFor } from './_lib/takealotHistoricalSales.js';
+
 const DEFAULT_STORES = ['Bestby', 'Arfast', 'Aicom', 'MegaValue', 'KeepFit', 'Lifon', 'PatPaw'];
 const SMALL_STORES = ['MegaValue', 'KeepFit', 'PatPaw', 'Lifon'];
 const MAIN_STORES = ['Bestby', 'Arfast', 'Aicom'];
@@ -258,8 +260,14 @@ export async function syncSmallStoreOffers({ store, dryRun = false } = {}) {
       const { rows, pagesFetched } = await fetchSmallStoreRows(storeName);
       const eligible = new Map();
       let missingCreatedAt = 0;
+      let knownStatuses = 0;
+      let datedRows = 0;
       for (const row of rows) {
+        const availability = availabilityStatusFor(row);
+        if (availability !== 'unknown') knownStatuses++;
         const created = offerTimestamp(row?.[createdField]);
+        if (created) datedRows++;
+        if (availability !== 'not_buyable') continue;
         if (!created) {
           missingCreatedAt++;
           continue;
@@ -267,20 +275,20 @@ export async function syncSmallStoreOffers({ store, dryRun = false } = {}) {
         const sku = String(row?.sku ?? row?.seller_sku ?? row?.merchant_sku ?? row?.offer_sku ?? '').trim();
         if (!sku || created < cutoff || (eligible.get(sku)?.offer_created_at ?? '') > created) continue;
         eligible.set(sku, {
-          store_key: storeName.toLowerCase(),
           sku,
           product_name: titleFor(row) || null,
           offer_created_at: created,
+          image_url: findImageUrl(row?.image_url, 0, true) || null,
         });
       }
-      if (rows.length && missingCreatedAt === rows.length) throw new Error('Configured creation date not found in any offer');
+      if (rows.length && !knownStatuses) throw new Error('Takealot 未返回可识别的商品可售状态。');
+      if (rows.length && !datedRows) throw new Error('Takealot 未返回可识别的商品创建日期。');
       const offers = [...eligible.values()];
       if (!dryRun) {
-        for (let index = 0; index < offers.length; index += 200) {
-          await supabaseRequest('POST', 'new_product_small_store_offers?on_conflict=store_key,sku', offers.slice(index, index + 200), {
-            Prefer: 'resolution=merge-duplicates,return=minimal,missing=default',
-          });
-        }
+        await supabaseRequest('POST', 'rpc/sync_new_product_not_buyable_offers', {
+          p_store_key: storeName.toLowerCase(),
+          p_offers: offers,
+        });
       }
       stores.push({ store: storeName, pagesFetched, checked: rows.length, eligible: offers.length, missingCreatedAt });
     } catch (error) {
