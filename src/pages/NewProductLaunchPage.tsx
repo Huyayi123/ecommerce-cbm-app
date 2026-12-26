@@ -252,10 +252,6 @@ export function NewProductLaunchPage({ userId, admin, purchaseRecords, onRefresh
       <button type="button" disabled={busy} aria-pressed={view === "main-store"} onClick={() => setView("main-store")}>大店铺上新</button>
       <button type="button" disabled={busy} aria-pressed={view === "barcode"} onClick={() => { setView("barcode"); setEditing(null); setError(""); }}>入仓码生成</button>
     </nav>
-    <div className="launch-filters" aria-label="旧版新品登记">
-      <button type="button" disabled={busy} aria-pressed={view === "list"} onClick={() => { setView("list"); setEditing(null); setError(""); }}>新品列表</button>
-      <button type="button" disabled={busy} aria-pressed={view === "add"} onClick={() => { setView("add"); setEditing(null); setError(""); }}>新增新品</button>
-    </div>
     {view === "unmatched" && <UnmatchedNewPurchases records={purchaseRecords} bindings={bindings} verifiedMainPurchases={verifiedMainPurchases} bindingsReady={bindingsReady && !bindingError} refresh={async () => { await Promise.all([onRefreshPurchases(), reloadBindings(), reloadMainMatches()]); }} />}
     {view === "small-store" && <SmallStoreListings records={purchaseRecords} bindings={bindings} bindingError={bindingError} reloadBindings={reloadBindings} userId={userId} admin={admin} />}
     {view === "main-store" && <MainStoreListings records={purchaseRecords} admin={admin} userId={userId} onVerifiedChange={reloadMainMatches} />}
